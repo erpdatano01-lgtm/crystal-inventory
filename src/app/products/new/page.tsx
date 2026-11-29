@@ -13,6 +13,7 @@ import {
   generateSmartSku,
   generateGiftSku,
   buildAutoProductName,
+  generateSequentialSkus,
 } from '@/lib/inventoryService';
 import {
   StockLot,
@@ -86,6 +87,9 @@ export default function NewProductPage() {
   const [name, setName] = useState<string>('');
   const [nameEditedManually, setNameEditedManually] = useState<boolean>(false);
   const [itemType, setItemType] = useState<ItemType>('UNIQUE');
+  const [bulkWeightMode, setBulkWeightMode] = useState<'EQUAL' | 'DIFFERENT'>('EQUAL');
+  const [bulkWeights, setBulkWeights] = useState<Record<number, string>>({});
+  const [bulkSkusOverride, setBulkSkusOverride] = useState<Record<number, string>>({});
   const [weightGrams, setWeightGrams] = useState<string>('');
   const [dimensions, setDimensions] = useState<string>('');
   const [gradeOrigin, setGradeOrigin] = useState<string>('');
@@ -302,6 +306,7 @@ export default function NewProductPage() {
     setSellingPrice('0');
     setMinPrice('0');
     setItemType('BULK');
+    setBulkWeightMode('EQUAL');
     setQtyOnHand((prev) => (prev <= 1 ? 50 : prev));
     setStorageLocation('Gift Box / เคาน์เตอร์');
     const newSku = generateGiftSku(existingSkus, {
@@ -384,6 +389,7 @@ export default function NewProductPage() {
         })
       : generateSmartSku(stoneType, existingSkus, newShape, shapes, stones);
     setSku(newSku);
+    setBulkSkusOverride({});
 
     if (!nameEditedManually) {
       setName(buildAutoProductName(stoneType, newShape, isFreebie));
@@ -412,6 +418,7 @@ export default function NewProductPage() {
         })
       : generateSmartSku(newType, existingSkus, stoneShape, shapes, stones);
     setSku(newSku);
+    setBulkSkusOverride({});
 
     if (!nameEditedManually) {
       setName(buildAutoProductName(newType, stoneShape, isFreebie));
@@ -456,6 +463,44 @@ export default function NewProductPage() {
         (existing) => existing.trim().toUpperCase() === sku.trim().toUpperCase()
       )
   );
+
+  // Sequential SKUs when BULK + DIFFERENT weights (each piece gets its own unique SKU)
+  const bulkCount = itemType === 'BULK' ? Math.max(2, qtyOnHand) : 1;
+  const isSplitByWeight = itemType === 'BULK' && bulkWeightMode === 'DIFFERENT';
+
+  const bulkAutoSkus = useMemo(
+    () => generateSequentialSkus(sku, bulkCount, existingSkus),
+    [sku, bulkCount, existingSkus]
+  );
+
+  const bulkSkus = useMemo(
+    () =>
+      bulkAutoSkus.map((autoSku, idx) =>
+        bulkSkusOverride[idx] !== undefined ? bulkSkusOverride[idx] : autoSku
+      ),
+    [bulkAutoSkus, bulkSkusOverride]
+  );
+
+  const bulkHasInvalidOrDupSku = useMemo(() => {
+    if (!isSplitByWeight) return false;
+    const seen = new Set<string>();
+    const existingSet = new Set(existingSkus.map((s) => s.trim().toUpperCase()));
+    for (const s of bulkSkus) {
+      const clean = s.trim().toUpperCase();
+      if (!clean || seen.has(clean) || existingSet.has(clean)) return true;
+      seen.add(clean);
+    }
+    return false;
+  }, [isSplitByWeight, bulkSkus, existingSkus]);
+
+  const bulkTotalWeight = useMemo(() => {
+    if (!isSplitByWeight) return 0;
+    let total = 0;
+    for (let i = 0; i < bulkCount; i++) {
+      total += parseFloat(bulkWeights[i] || '0') || 0;
+    }
+    return total;
+  }, [isSplitByWeight, bulkCount, bulkWeights]);
 
   // Compute sequential DRAFT-YYMM-NNN SKUs without colliding with existingSkus
   const draftSkusPreview = useMemo(() => {
@@ -534,7 +579,13 @@ export default function NewProductPage() {
       alert('กรุณากรอกรหัส SKU และชื่อสินค้า');
       return;
     }
-    if (isDuplicateSku) {
+
+    if (isSplitByWeight) {
+      if (bulkHasInvalidOrDupSku) {
+        alert('พบรหัส SKU ว่างหรือซ้ำในรายการแยกชิ้น กรุณาตรวจสอบรหัสหน้าช่องน้ำหนักอีกครั้ง');
+        return;
+      }
+    } else if (isDuplicateSku) {
       const suggested = isFreebie
         ? generateGiftSku(existingSkus, {
             isStone: freebieKind === 'CRYSTAL',
@@ -559,29 +610,50 @@ export default function NewProductPage() {
         ? [gradeOrigin.trim(), '[FREEBIE]'].filter(Boolean).join(' ')
         : (gradeOrigin.trim() || null);
 
-      await createProduct({
-        sku: sku.trim(),
+      const basePayload = {
         lot_id: lotId || null,
         name: name.trim(),
         stone_type: finalStoneType,
-        item_type: itemType,
         is_freebie: isFreebie,
-        weight_grams: weightGrams ? parseFloat(weightGrams) : null,
         dimensions: dimensions.trim() || null,
         grade_origin: finalGrade,
         cost_price: finalCost,
         selling_price: finalSelling,
         min_price: finalMinPrice,
-        qty_on_hand: itemType === 'UNIQUE' ? 1 : Math.max(1, qtyOnHand),
         status,
         r2_thumbnail_url: thumbnailImages.length > 0 ? thumbnailImages[0] : null,
         r2_gallery_urls: galleryImages,
         drive_media_folder_url: null,
         drive_video_url: videoUrl || null,
         storage_location: storageLocation.trim() || null,
-      });
+      };
 
-      alert(`บันทึก${isFreebie ? 'ของแถม' : 'สินค้า'} ${sku} เข้าสต็อกสำเร็จ! พร้อมพิมพ์บาร์โค้ดได้ทันที`);
+      if (isSplitByWeight) {
+        for (let i = 0; i < bulkCount; i++) {
+          const pieceSku = bulkSkus[i].trim().toUpperCase();
+          const pieceWeight = bulkWeights[i] ? parseFloat(bulkWeights[i]) : null;
+          await createProduct({
+            ...basePayload,
+            sku: pieceSku,
+            item_type: 'UNIQUE',
+            weight_grams: pieceWeight,
+            qty_on_hand: 1,
+          });
+        }
+        alert(
+          `บันทึก${isFreebie ? 'ของแถม' : 'สินค้า'} ${bulkCount} ชิ้น (${bulkSkus[0]} – ${bulkSkus[bulkCount - 1]}) เข้าสต็อกสำเร็จ!`
+        );
+      } else {
+        await createProduct({
+          ...basePayload,
+          sku: sku.trim(),
+          item_type: itemType,
+          weight_grams: weightGrams ? parseFloat(weightGrams) : null,
+          qty_on_hand: itemType === 'UNIQUE' ? 1 : Math.max(1, qtyOnHand),
+        });
+        alert(`บันทึก${isFreebie ? 'ของแถม' : 'สินค้า'} ${sku} เข้าสต็อกสำเร็จ! พร้อมพิมพ์บาร์โค้ดได้ทันที`);
+      }
+
       router.push(isFreebie && freebieKind === 'ACCESSORY' ? '/freebies' : '/products');
     } catch (err: any) {
       console.error(err);
@@ -1271,7 +1343,12 @@ export default function NewProductPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setItemType('BULK')}
+                    onClick={() => {
+                      setItemType('BULK');
+                      if (qtyOnHand < 2) {
+                        setQtyOnHand(2);
+                      }
+                    }}
                     className={`h-full rounded-lg text-xs font-bold transition flex items-center justify-center ${
                       itemType === 'BULK'
                         ? 'bg-purple-600 text-white shadow-sm'
@@ -1283,31 +1360,71 @@ export default function NewProductPage() {
                 </div>
               </div>
 
-              <div>
-                <div className="h-6 flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700 flex items-center gap-1">
-                    <Scale className="w-3.5 h-3.5 text-slate-500" />
-                    น้ำหนัก (Weight)
-                  </label>
-                  {!weightGrams && (
-                    <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
-                      ยังไม่ระบุ
-                    </span>
-                  )}
+              {itemType === 'UNIQUE' || bulkWeightMode === 'EQUAL' ? (
+                <div>
+                  <div className="h-6 flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700 flex items-center gap-1">
+                      <Scale className="w-3.5 h-3.5 text-slate-500" />
+                      {itemType === 'BULK' ? 'น้ำหนัก (กรัม / ชิ้น)' : 'น้ำหนัก (Weight)'}
+                    </label>
+                    {!weightGrams && (
+                      <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300">
+                        ยังไม่ระบุ
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="เช่น 485.5 g"
+                    value={weightGrams}
+                    onChange={(e) => setWeightGrams(e.target.value)}
+                    className={`w-full h-11 px-3.5 text-base sm:text-sm placeholder:text-sm rounded-xl focus:bg-white focus:ring-2 outline-none transition ${
+                      !weightGrams
+                        ? 'bg-amber-50/50 border-2 border-amber-300 focus:ring-amber-400'
+                        : 'bg-slate-50 border border-slate-300 focus:ring-purple-500'
+                    }`}
+                  />
                 </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="เช่น 485.5 g"
-                  value={weightGrams}
-                  onChange={(e) => setWeightGrams(e.target.value)}
-                  className={`w-full h-11 px-3.5 text-base sm:text-sm placeholder:text-sm rounded-xl focus:bg-white focus:ring-2 outline-none transition ${
-                    !weightGrams
-                      ? 'bg-amber-50/50 border-2 border-amber-300 focus:ring-amber-400'
-                      : 'bg-slate-50 border border-slate-300 focus:ring-purple-500'
-                  }`}
-                />
-              </div>
+              ) : (
+                <div>
+                  <div className="h-6 flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-slate-700 flex items-center gap-1">
+                      <Scale className="w-3.5 h-3.5 text-purple-600" />
+                      จำนวนชิ้นที่แยกน้ำหนัก
+                    </label>
+                    <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded">
+                      รวม {bulkTotalWeight.toLocaleString()} g
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 h-11">
+                    <button
+                      type="button"
+                      onClick={() => setQtyOnHand((q) => Math.max(2, q - 1))}
+                      className="h-full px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 font-bold text-slate-700 transition"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min="2"
+                      value={bulkCount}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10);
+                        setQtyOnHand(isNaN(val) ? 2 : Math.max(2, val));
+                      }}
+                      className="w-full h-full px-3 text-center text-base sm:text-sm bg-white border border-purple-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-bold text-purple-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setQtyOnHand((q) => Math.max(2, q) + 1)}
+                      className="h-full px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 font-bold text-slate-700 transition"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <DimensionInputs
@@ -1317,6 +1434,145 @@ export default function NewProductPage() {
                 />
               </div>
             </div>
+
+            {/* BULK weight uniformity selector & per-piece weights */}
+            {itemType === 'BULK' && (
+              <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
+                      <Scale className="w-4 h-4 text-purple-600" />
+                      น้ำหนักแต่ละชิ้นเท่ากันหรือไม่เท่ากัน?
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      ถ้าน้ำหนักไม่เท่ากัน ระบบจะสร้างรหัส SKU แยกให้ไม่ซ้ำกันตามจำนวน ({bulkCount} ชิ้น)
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {bulkWeightMode === 'EQUAL' && (
+                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl px-2 h-9">
+                        <span className="text-[11px] text-slate-500">จำนวน:</span>
+                        <input
+                          type="number"
+                          min="2"
+                          value={Math.max(2, qtyOnHand)}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            setQtyOnHand(isNaN(val) ? 2 : Math.max(2, val));
+                          }}
+                          className="w-12 text-center text-xs font-bold text-slate-900 outline-none"
+                        />
+                        <span className="text-[11px] text-slate-500">ชิ้น</span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-white rounded-xl border border-purple-200">
+                      <button
+                        type="button"
+                        onClick={() => setBulkWeightMode('EQUAL')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                          bulkWeightMode === 'EQUAL'
+                            ? 'bg-purple-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        น้ำหนักเท่ากัน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkWeightMode('DIFFERENT');
+                          if (qtyOnHand < 2) setQtyOnHand(2);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                          bulkWeightMode === 'DIFFERENT'
+                            ? 'bg-purple-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        น้ำหนักไม่เท่ากัน
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {bulkWeightMode === 'DIFFERENT' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                      <span>รหัส SKU ที่สร้างให้อัตโนมัติ (ไม่ซ้ำ)</span>
+                      <span>น้ำหนักต่อชิ้น (กรัม)</span>
+                    </div>
+                    {Array.from({ length: bulkCount }).map((_, idx) => {
+                      const rowSku = bulkSkus[idx] || '';
+                      const cleanRowSku = rowSku.trim().toUpperCase();
+                      const isDupWithExisting = existingSkus.some(
+                        (s) => s.trim().toUpperCase() === cleanRowSku
+                      );
+                      const isDupInList =
+                        cleanRowSku !== '' &&
+                        bulkSkus.findIndex((s) => s.trim().toUpperCase() === cleanRowSku) !== idx;
+                      const isRowBad = !cleanRowSku || isDupWithExisting || isDupInList;
+
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-center gap-2 bg-white p-2 rounded-xl border border-purple-200 shadow-2xs"
+                        >
+                          <span className="text-[11px] font-bold text-slate-400 w-6 text-center shrink-0">
+                            #{idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={rowSku}
+                            onChange={(e) =>
+                              setBulkSkusOverride((prev) => ({
+                                ...prev,
+                                [idx]: e.target.value.toUpperCase(),
+                              }))
+                            }
+                            aria-label={`รหัส SKU ชิ้นที่ ${idx + 1}`}
+                            className={`w-40 sm:w-48 shrink-0 h-10 px-3 rounded-lg font-mono text-xs sm:text-sm font-black outline-none transition ${
+                              isRowBad
+                                ? 'border-2 border-rose-500 bg-rose-50 text-rose-800'
+                                : 'border border-purple-200 bg-purple-50/70 text-purple-900 focus:bg-white focus:ring-2 focus:ring-purple-500'
+                            }`}
+                          />
+                          <div className="relative flex-1">
+                            <input
+                              type="number"
+                              step="0.01"
+                              placeholder={`ใส่น้ำหนักชิ้นที่ ${idx + 1} (เช่น 125.5)`}
+                              value={bulkWeights[idx] || ''}
+                              onChange={(e) =>
+                                setBulkWeights((prev) => ({
+                                  ...prev,
+                                  [idx]: e.target.value,
+                                }))
+                              }
+                              className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none text-sm font-semibold"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-semibold pointer-events-none">
+                              g
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-purple-900 font-semibold px-1">
+                      <span>
+                        ✓ จะสร้างทั้งหมด {bulkCount} รายการ ({bulkSkus[0]} – {bulkSkus[bulkCount - 1]})
+                      </span>
+                      {bulkHasInvalidOrDupSku && (
+                        <span className="text-rose-600 font-bold">
+                          ⚠️ มีรหัส SKU ซ้ำหรือว่างอยู่ กรุณาแก้ไข
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
@@ -1483,10 +1739,13 @@ export default function NewProductPage() {
                 </div>
                 <input
                   type="number"
-                  min="1"
+                  min={itemType === 'BULK' ? 2 : 1}
                   disabled={itemType === 'UNIQUE'}
-                  value={itemType === 'UNIQUE' ? 1 : qtyOnHand}
-                  onChange={(e) => setQtyOnHand(parseInt(e.target.value, 10) || 1)}
+                  value={itemType === 'UNIQUE' ? 1 : Math.max(2, qtyOnHand)}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value, 10);
+                    setQtyOnHand(isNaN(val) ? 2 : Math.max(2, val));
+                  }}
                   className="w-full h-11 px-3 sm:px-3.5 text-base sm:text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-bold disabled:bg-slate-100 disabled:text-slate-400"
                 />
               </div>
@@ -1601,7 +1860,7 @@ export default function NewProductPage() {
             </Link>
             <button
               type="submit"
-              disabled={isSubmitting || isDuplicateSku}
+              disabled={isSubmitting || (!isSplitByWeight && isDuplicateSku) || bulkHasInvalidOrDupSku}
               className="px-7 py-3.5 sm:py-2.5 min-h-[48px] rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-sm font-bold shadow-md shadow-purple-600/25 hover:from-purple-700 hover:to-indigo-700 active:scale-95 transition disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
@@ -1612,7 +1871,11 @@ export default function NewProductPage() {
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>บันทึกรับหินเข้าสต็อก</span>
+                  <span>
+                    {isSplitByWeight
+                      ? `บันทึกรับหิน ${bulkCount} ชิ้น (${bulkSkus[0]} – ${bulkSkus[bulkCount - 1]})`
+                      : 'บันทึกรับหินเข้าสต็อก'}
+                  </span>
                 </>
               )}
             </button>

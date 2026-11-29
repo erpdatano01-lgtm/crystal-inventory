@@ -486,6 +486,44 @@ export function buildAutoProductName(
   return isFreebie ? `${base} (ของแถม)` : base;
 }
 
+/**
+ * Generate N non-colliding sequential SKUs starting from baseSku.
+ */
+export function generateSequentialSkus(
+  baseSku: string,
+  count: number,
+  existingSkus: string[]
+): string[] {
+  const cleanBase = baseSku.trim().toUpperCase();
+  const safeCount = Math.max(1, count);
+  if (!cleanBase) return Array.from({ length: safeCount }, () => '');
+
+  const used = new Set(existingSkus.map((s) => s.trim().toUpperCase()));
+  const match = cleanBase.match(/^(.*?)(\d+)$/);
+  const prefix = match ? match[1] : `${cleanBase}-`;
+  const padLen = match ? Math.max(3, match[2].length) : 3;
+  let nextNum = match ? parseInt(match[2], 10) : 1;
+
+  const result: string[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    if (i === 0 && !used.has(cleanBase)) {
+      result.push(cleanBase);
+      used.add(cleanBase);
+      if (match) nextNum = parseInt(match[2], 10) + 1;
+      continue;
+    }
+    let candidate = `${prefix}${String(nextNum).padStart(padLen, '0')}`;
+    while (used.has(candidate.toUpperCase())) {
+      nextNum += 1;
+      candidate = `${prefix}${String(nextNum).padStart(padLen, '0')}`;
+    }
+    result.push(candidate);
+    used.add(candidate.toUpperCase());
+    nextNum += 1;
+  }
+  return result;
+}
+
 // Delete product
 export async function deleteProduct(id: string): Promise<boolean> {
   try {
