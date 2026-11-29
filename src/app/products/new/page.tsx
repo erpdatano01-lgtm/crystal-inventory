@@ -47,6 +47,7 @@ import {
   Gift,
   Package,
   Tag,
+  Camera,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -57,6 +58,16 @@ export default function NewProductPage() {
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [existingSkus, setExistingSkus] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Entry Mode: Quick Photo Draft first vs Full Form
+  const [entryMode, setEntryMode] = useState<'QUICK_PHOTO' | 'FULL'>('QUICK_PHOTO');
+  const [quickLotId, setQuickLotId] = useState<string>('');
+  const [quickStoneType, setQuickStoneType] = useState<string>('');
+  const [quickShape, setQuickShape] = useState<string>('');
+  const [quickPhotos, setQuickPhotos] = useState<string[]>([]);
+  const [quickNames, setQuickNames] = useState<Record<number, string>>({});
+  const [isSavingQuick, setIsSavingQuick] = useState(false);
+  const [quickProgress, setQuickProgress] = useState<string>('');
 
   // Freebie Gift states
   const [isFreebie, setIsFreebie] = useState<boolean>(false);
@@ -176,6 +187,7 @@ export default function NewProductPage() {
               fromName: dup.name,
               newSku: nextSku,
             });
+            setEntryMode('FULL');
             return;
           } catch (e) {
             console.warn('Failed to parse duplicate product data:', e);
@@ -198,14 +210,18 @@ export default function NewProductPage() {
         );
         setSku(initialSku);
 
-        // Check URL params for ?mode=freebie or ?type=freebie
+        // Check URL params for ?mode=freebie or ?type=freebie or ?mode=full
         if (typeof window !== 'undefined') {
           const params = new URLSearchParams(window.location.search);
+          if (params.get('mode') === 'full') {
+            setEntryMode('FULL');
+          }
           if (
             params.get('mode') === 'freebie' ||
             params.get('type') === 'freebie' ||
             params.get('freebie') === 'true'
           ) {
+            setEntryMode('FULL');
             setIsFreebie(true);
             setSellingPrice('0');
             setMinPrice('0');
@@ -422,6 +438,77 @@ export default function NewProductPage() {
       )
   );
 
+  // Compute sequential DRAFT-YYMM-NNN SKUs without colliding with existingSkus
+  const draftSkusPreview = useMemo(() => {
+    const now = new Date();
+    const yymm = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const used = new Set(existingSkus.map((s) => s.trim().toUpperCase()));
+    const result: string[] = [];
+    let counter = 1;
+    for (let i = 0; i < quickPhotos.length; i++) {
+      while (true) {
+        const candidate = `DRAFT-${yymm}-${String(counter).padStart(3, '0')}`;
+        counter++;
+        if (!used.has(candidate)) {
+          used.add(candidate);
+          result.push(candidate);
+          break;
+        }
+      }
+    }
+    return result;
+  }, [quickPhotos.length, existingSkus]);
+
+  const handleQuickSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (quickPhotos.length === 0) {
+      alert('กรุณาถ่ายหรือเลือกรูปหินอย่างน้อย 1 รูป');
+      return;
+    }
+    setIsSavingQuick(true);
+    try {
+      for (let i = 0; i < quickPhotos.length; i++) {
+        setQuickProgress(`กำลังบันทึก ${i + 1}/${quickPhotos.length}...`);
+        const draftSku = draftSkusPreview[i];
+        const customName = quickNames[i]?.trim();
+        const fallbackTitle = quickStoneType
+          ? `${quickStoneType}${quickShape ? ` ${quickShape}` : ''} #${i + 1}`
+          : `หินรอลงข้อมูล #${draftSku.split('-').pop()}`;
+
+        await createProduct({
+          sku: draftSku,
+          lot_id: quickLotId || null,
+          name: customName || fallbackTitle,
+          stone_type: quickStoneType || 'รอระบุชนิดหิน',
+          item_type: 'UNIQUE',
+          is_freebie: false,
+          weight_grams: null,
+          dimensions: null,
+          grade_origin: 'รอลงข้อมูลเพิ่มเติม',
+          cost_price: 0,
+          selling_price: 0,
+          min_price: null,
+          qty_on_hand: 1,
+          status: 'PREP',
+          r2_thumbnail_url: quickPhotos[i],
+          r2_gallery_urls: [],
+          drive_media_folder_url: null,
+          drive_video_url: null,
+          storage_location: quickShape || null,
+        });
+      }
+
+      alert(`บันทึกรูปหินรอลงข้อมูล ${quickPhotos.length} ชิ้นเรียบร้อย! ไปใส่รายละเอียดต่อได้เลย`);
+      router.push('/products?status=PREP');
+    } catch (err: any) {
+      console.error(err);
+      alert('บันทึกล้มเหลว: ' + (err?.message || 'เกิดข้อผิดพลาด'));
+    } finally {
+      setIsSavingQuick(false);
+      setQuickProgress('');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sku.trim() || !name.trim()) {
@@ -538,7 +625,194 @@ export default function NewProductPage() {
           </div>
         )}
 
-        {/* Main Intake Form */}
+        {/* Mode Switcher: Quick Photo Draft vs Full Form */}
+        {!duplicateBanner && (
+          <div className="grid grid-cols-2 gap-2 p-1 bg-white border border-zinc-200 rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setEntryMode('QUICK_PHOTO')}
+              className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium transition flex items-center justify-center gap-2 ${
+                entryMode === 'QUICK_PHOTO'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>ถ่ายรูปลงก่อน (รอลงข้อมูล)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('FULL')}
+              className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium transition flex items-center justify-center gap-2 ${
+                entryMode === 'FULL'
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span>กรอกข้อมูลครบเลย</span>
+            </button>
+          </div>
+        )}
+
+        {entryMode === 'QUICK_PHOTO' ? (
+          <form
+            onSubmit={handleQuickSave}
+            className="bg-white p-5 sm:p-8 rounded-2xl border border-zinc-200 space-y-6"
+          >
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold text-zinc-900">
+                1. ถ่ายรูปหรือเลือกรูปหิน (ลงได้ทีละหลายก้อน)
+              </h3>
+              <p className="text-xs text-zinc-500">
+                ระบบจะเก็บเป็นสถานะ &quot;กำลังเตรียมของ / รอลงข้อมูล (PREP)&quot; เพื่อไปใส่ชื่อ น้ำหนัก ราคาทีหลังในคลังหิน
+              </p>
+            </div>
+
+            {/* Optional quick defaults for the whole batch */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-zinc-50 border border-zinc-200">
+              <div>
+                <label className="text-xs font-medium text-zinc-600 block mb-1">
+                  ล็อตนำเข้า (ถ้ามี)
+                </label>
+                <select
+                  value={quickLotId}
+                  onChange={(e) => setQuickLotId(e.target.value)}
+                  className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-zinc-200 rounded-xl outline-none focus:border-zinc-900"
+                >
+                  <option value="">ยังไม่ระบุล็อต</option>
+                  {lots.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.lot_code} (฿{l.total_cost.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-zinc-600 block mb-1">
+                  ชนิดหินเริ่มต้น (ไม่บังคับ)
+                </label>
+                <select
+                  value={quickStoneType}
+                  onChange={(e) => setQuickStoneType(e.target.value)}
+                  className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-zinc-200 rounded-xl outline-none focus:border-zinc-900"
+                >
+                  <option value="">คละชนิด / ใส่ทีหลัง</option>
+                  {stones.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-zinc-600 block mb-1">
+                  รูปทรงเริ่มต้น (ไม่บังคับ)
+                </label>
+                <select
+                  value={quickShape}
+                  onChange={(e) => setQuickShape(e.target.value)}
+                  className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-zinc-200 rounded-xl outline-none focus:border-zinc-900"
+                >
+                  <option value="">ไม่ระบุ / ใส่ทีหลัง</option>
+                  {shapes.map((sh) => (
+                    <option key={sh.id} value={sh.id}>
+                      {sh.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Batch Multi-Photo Uploader */}
+            <ImageUploader
+              images={quickPhotos}
+              onChange={setQuickPhotos}
+              maxFiles={20}
+              folder="products"
+              sku="DRAFT"
+              label="ถ่ายรูปหินด้วยกล้อง หรือเลือกรูปหลายก้อนพร้อมกัน (สูงสุด 20 รูป)"
+            />
+
+            {/* Draft Preview List */}
+            {quickPhotos.length > 0 && (
+              <div className="space-y-3 pt-2 border-t border-zinc-100">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-800">
+                    รายการที่จะสร้างอัตโนมัติ ({quickPhotos.length} ชิ้น)
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    พิมพ์ชื่อย่อหรือโน้ตกันลืมได้ (ไม่บังคับ)
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {quickPhotos.map((url, idx) => (
+                    <div
+                      key={url + idx}
+                      className="rounded-xl border border-zinc-200 bg-zinc-50/70 overflow-hidden flex flex-col"
+                    >
+                      <div className="relative aspect-square bg-zinc-100">
+                        <img
+                          src={url}
+                          alt={`Draft ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-zinc-900/80 text-white font-mono text-[10px]">
+                          {draftSkusPreview[idx]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickPhotos((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/90 text-zinc-700 hover:text-rose-600 flex items-center justify-center border border-zinc-200"
+                          title="ลบรูปนี้"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="p-2">
+                        <input
+                          type="text"
+                          value={quickNames[idx] || ''}
+                          onChange={(e) =>
+                            setQuickNames((prev) => ({ ...prev, [idx]: e.target.value }))
+                          }
+                          placeholder={`โน้ต/ชื่อก้อน #${idx + 1}`}
+                          className="w-full px-2 py-1 text-[11px] bg-white border border-zinc-200 rounded-lg outline-none focus:border-zinc-900"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-4 border-t border-zinc-100">
+              <Link
+                href="/products"
+                className="px-5 py-2.5 rounded-xl border border-zinc-200 text-zinc-700 text-xs sm:text-sm font-medium hover:bg-zinc-50 transition flex items-center justify-center"
+              >
+                ยกเลิก
+              </Link>
+              <button
+                type="submit"
+                disabled={isSavingQuick || quickPhotos.length === 0}
+                className="px-6 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-medium transition disabled:opacity-40 flex items-center justify-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {isSavingQuick
+                    ? quickProgress || 'กำลังบันทึก...'
+                    : `บันทึกรอลงข้อมูล (${quickPhotos.length} ชิ้น)`}
+                </span>
+              </button>
+            </div>
+          </form>
+        ) : (
+        /* Main Intake Form */
         <form
           onSubmit={handleSubmit}
           className="bg-white p-4 sm:p-8 rounded-3xl border border-slate-200/80 shadow-md space-y-6"
@@ -1309,6 +1583,7 @@ export default function NewProductPage() {
             </button>
           </div>
         </form>
+        )}
       </main>
     </div>
   );

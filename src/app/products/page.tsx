@@ -13,6 +13,7 @@ import {
   isNonStoneFreebie,
   isStoneFreebie,
   isStoneProduct,
+  generateSmartSku,
 } from '@/lib/inventoryService';
 import {
   Product,
@@ -59,7 +60,9 @@ import ImageUploader from '@/components/ImageUploader';
 import VideoUploader from '@/components/VideoUploader';
 import StoneTypeCombobox from '@/components/StoneTypeCombobox';
 import {
+  StoneShapeItem,
   StoneTypeItem,
+  getStoneShapes,
   getStoneTypes,
   saveStoneTypes,
   getHideCostPreference,
@@ -100,6 +103,8 @@ export default function ProductsPage() {
       const params = new URLSearchParams(window.location.search);
       const paramLot = params.get('lot');
       if (paramLot) setSelectedLotId(paramLot);
+      const paramStatus = params.get('status');
+      if (paramStatus) setSelectedStatus(paramStatus);
       const paramType = params.get('type');
       if (paramType === 'freebie' || paramType === 'gift') {
         setProductTypeFilter('FREEBIE');
@@ -137,6 +142,7 @@ export default function ProductsPage() {
   const [editForm, setEditForm] = useState<Partial<Product>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [stones, setStones] = useState<StoneTypeItem[]>([]);
+  const [shapes, setShapes] = useState<StoneShapeItem[]>([]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -148,6 +154,7 @@ export default function ProductsPage() {
   useEffect(() => {
     setIsCustomerView(getHideCostPreference());
     setStones(getStoneTypes());
+    setShapes(getStoneShapes());
     fetchCloudSettings().then((cloud) => {
       if (cloud) {
         if (typeof cloud.hideCost === 'boolean') {
@@ -155,6 +162,9 @@ export default function ProductsPage() {
         }
         if (cloud.stones && cloud.stones.length > 0) {
           setStones(cloud.stones);
+        }
+        if (cloud.shapes && cloud.shapes.length > 0) {
+          setShapes(cloud.shapes);
         }
       }
     });
@@ -264,7 +274,7 @@ export default function ProductsPage() {
       )
     : undefined;
 
-  const handleEditSave = async () => {
+  const handleEditSave = async (overrideStatus?: ProductStatus) => {
     if (!editingProduct) return;
     const cleanSku = (editForm.sku || '').trim().toUpperCase();
     if (!cleanSku) {
@@ -279,7 +289,11 @@ export default function ProductsPage() {
     }
     setIsSaving(true);
     try {
-      const payload = { ...editForm, sku: cleanSku };
+      const payload = {
+        ...editForm,
+        sku: cleanSku,
+        ...(overrideStatus ? { status: overrideStatus } : {}),
+      };
       const res = await fetch(`/api/products?id=${editingProduct.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -323,6 +337,11 @@ export default function ProductsPage() {
   const stoneProducts = useMemo(
     () => products.filter((p) => isStoneProduct(p)),
     [products]
+  );
+
+  const prepCount = useMemo(
+    () => stoneProducts.filter((p) => p.status === 'PREP').length,
+    [stoneProducts]
   );
 
   const stoneFreebiesCount = useMemo(
@@ -554,7 +573,22 @@ export default function ProductsPage() {
             </div>
 
             {/* Quick links + Layout switch */}
-            <div className="flex items-center gap-2 self-end sm:self-center">
+            <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedStatus((prev) => (prev === 'PREP' ? '' : 'PREP'))
+                }
+                className={`px-3 py-2 rounded-xl font-medium text-xs transition border ${
+                  selectedStatus === 'PREP'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : prepCount > 0
+                    ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                    : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                }`}
+              >
+                รอลงข้อมูล ({prepCount})
+              </button>
               <Link
                 href="/stone-freebies"
                 className="px-3 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-600 border border-zinc-200 font-medium text-xs transition"
@@ -938,7 +972,20 @@ export default function ProductsPage() {
                     {/* Quick Status Buttons: AVAILABLE -> RESERVED -> SOLD */}
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center gap-1.5">
-                        {p.status !== 'AVAILABLE' && (
+                        {p.status === 'PREP' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(p);
+                            }}
+                            className="flex-1 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium rounded-xl transition text-center"
+                          >
+                            ใส่ข้อมูล →
+                          </button>
+                        )}
+
+                        {p.status !== 'AVAILABLE' && p.status !== 'PREP' && (
                           <button
                             onClick={() => handleQuickStatusChange(p, 'AVAILABLE')}
                             className="flex-1 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl transition text-center active:scale-95"
@@ -1446,7 +1493,7 @@ export default function ProductsPage() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={handleEditSave}
+                    onClick={() => handleEditSave()}
                     disabled={isSaving || Boolean(conflictingEditSkuProduct)}
                     className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-blue-600 text-white hover:bg-blue-700 active:scale-95 transition flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none shadow-sm"
                   >
@@ -1468,9 +1515,44 @@ export default function ProductsPage() {
               <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">
-                      รหัส SKU <span className="text-red-500">*</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-slate-600">
+                        รหัส SKU <span className="text-red-500">*</span>
+                      </label>
+                      {editForm.sku?.startsWith('DRAFT-') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetStone =
+                              editForm.stone_type && editForm.stone_type !== 'รอระบุชนิดหิน'
+                                ? editForm.stone_type
+                                : stones[0]?.id || 'Amethyst';
+                            const targetShape =
+                              editForm.storage_location || shapes[0]?.id || 'Raw';
+                            const allSkus = products.map((p) => p.sku);
+                            const nextSku = generateSmartSku(
+                              targetStone,
+                              allSkus,
+                              targetShape,
+                              shapes,
+                              stones
+                            );
+                            setEditForm((f) => ({
+                              ...f,
+                              sku: nextSku,
+                              stone_type: targetStone,
+                              name:
+                                f.name?.startsWith('หินรอลงข้อมูล')
+                                  ? `${targetStone} ${targetShape}`
+                                  : f.name,
+                            }));
+                          }}
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 transition"
+                        >
+                          ✨ เจน SKU จริง
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={editForm.sku || ''}
@@ -1810,13 +1892,24 @@ export default function ProductsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleEditSave}
+                  onClick={() => handleEditSave()}
                   disabled={isSaving || Boolean(conflictingEditSkuProduct)}
-                  className="flex-[2] sm:flex-initial px-6 py-3 sm:py-2.5 min-h-[46px] text-sm font-bold rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700 shadow-md shadow-blue-600/25 active:scale-95 transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none"
+                  className="flex-1 sm:flex-initial px-5 py-3 sm:py-2.5 min-h-[46px] text-sm font-medium rounded-xl bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-50 transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}</span>
+                  <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึก'}</span>
                 </button>
+                {editingProduct.status === 'PREP' && editForm.status === 'PREP' && (
+                  <button
+                    type="button"
+                    onClick={() => handleEditSave('AVAILABLE')}
+                    disabled={isSaving || Boolean(conflictingEditSkuProduct)}
+                    className="flex-[2] sm:flex-initial px-5 py-3 sm:py-2.5 min-h-[46px] text-sm font-medium rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>บันทึก &amp; เปิดขาย</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -47,13 +47,15 @@ export default function ImageUploader({
       return;
     }
 
+    const workingImages = [...images];
+
     for (const file of fileArray) {
       if (!file.type.startsWith('image/')) {
         alert(`ไฟล์ ${file.name} ไม่ใช่รูปภาพ`);
         continue;
       }
 
-      const uploadId = file.name;
+      const uploadId = `${file.name}-${Date.now()}-${Math.random()}`;
       const initialUploadState: UploadingState = {
         originalName: file.name,
         progress: 10,
@@ -69,7 +71,7 @@ export default function ImageUploader({
 
         setUploadingFiles((prev) =>
           prev.map((item) =>
-            item.originalName === uploadId
+            item.originalName === file.name && item.status === 'compressing'
               ? {
                   ...item,
                   compressedSize: compression.compressedSize,
@@ -100,11 +102,12 @@ export default function ImageUploader({
         const data = await res.json();
         const uploadedUrl = data.url;
 
-        onChange([...images, uploadedUrl]);
+        workingImages.push(uploadedUrl);
+        onChange([...workingImages]);
 
         setUploadingFiles((prev) =>
           prev.map((item) =>
-            item.originalName === uploadId
+            item.originalName === file.name && item.status === 'uploading'
               ? { ...item, progress: 100, status: 'done' }
               : item
           )
@@ -112,7 +115,7 @@ export default function ImageUploader({
 
         setTimeout(() => {
           setUploadingFiles((prev) =>
-            prev.filter((item) => item.originalName !== uploadId)
+            prev.filter((item) => item.originalName !== file.name || item.status !== 'done')
           );
         }, 2200);
       } catch (err: any) {
