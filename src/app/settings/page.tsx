@@ -30,6 +30,7 @@ import {
   BarcodeLabelConfig,
   DEFAULT_BARCODE_CONFIG,
   BARCODE_SIZE_PRESETS,
+  NiimbotPaperType,
   PrinterModelProfile,
   SplitSheetMode,
   getSavedBarcodeConfig,
@@ -38,7 +39,11 @@ import {
   saveNiimbotDensity,
   getSavedNiimbotDpi,
   saveNiimbotDpi,
+  getNiimbotRollMemoryKey,
+  hasConfiguredNiimbotRoll,
+  markNiimbotRollConfigured,
 } from '@/lib/barcodeGenerator';
+import NiimbotPaperSetupModal from '@/components/NiimbotPaperSetupModal';
 import {
   connectNiimbotBluetooth,
   connectNiimbotSerial,
@@ -81,6 +86,8 @@ export default function SettingsPage() {
   const [niimbotDpiState, setNiimbotDpiState] = useState<203 | 300>(300);
   const [isConnectingPrinter, setIsConnectingPrinter] = useState(false);
   const [isReadingRfid, setIsReadingRfid] = useState(false);
+  const [showPaperSetupModal, setShowPaperSetupModal] = useState(false);
+  const [pendingRollKey, setPendingRollKey] = useState<string>('no_rfid_default');
   const [printerStatus, setPrinterStatus] = useState<string>('');
   const [printerError, setPrinterError] = useState<string>('');
   const [printerWidthInput, setPrinterWidthInput] = useState<string>(String(DEFAULT_BARCODE_CONFIG.widthCm));
@@ -193,11 +200,39 @@ export default function SettingsPage() {
     showToast(`บันทึกความละเอียด ${dpiVal} DPI แล้ว`);
   };
 
+  const formatPaperTypeLabel = (pt?: number) => {
+    if (pt === 1) return 'Gap';
+    if (pt === 2) return 'Black Mark';
+    if (pt === 3) return 'Continuous';
+    return pt !== undefined ? `#${pt}` : 'Gap';
+  };
+
+  const isRfidSizeMatching = Boolean(
+    niimbotConn.rfidInfo?.widthMm &&
+      niimbotConn.rfidInfo?.heightMm &&
+      Math.abs(printerConfig.widthCm - Math.min(5.0, Math.max(1.5, Math.round((niimbotConn.rfidInfo.widthMm / 10) * 10) / 10))) < 0.01 &&
+      Math.abs(printerConfig.heightCm - Math.min(15.0, Math.max(1.0, Math.round((niimbotConn.rfidInfo.heightMm / 10) * 10) / 10))) < 0.01
+  );
+
   const applyRfidSizeIfClear = (rfid?: NiimbotRfidInfo | null): boolean => {
-    if (!rfid?.widthMm || !rfid?.heightMm) return false;
+    const validPaperType =
+      rfid?.paperType === 1 || rfid?.paperType === 2 || rfid?.paperType === 3
+        ? (rfid.paperType as NiimbotPaperType)
+        : undefined;
+
+    if (!rfid?.widthMm || !rfid?.heightMm) {
+      if (validPaperType !== undefined) {
+        updatePrinterConfig({ paperType: validPaperType });
+      }
+      return false;
+    }
     const wCm = Math.min(5.0, Math.max(1.5, Math.round((rfid.widthMm / 10) * 10) / 10));
     const hCm = Math.min(15.0, Math.max(1.0, Math.round((rfid.heightMm / 10) * 10) / 10));
-    updatePrinterConfig({ widthCm: wCm, heightCm: hCm });
+    updatePrinterConfig({
+      widthCm: wCm,
+      heightCm: hCm,
+      ...(validPaperType !== undefined ? { paperType: validPaperType } : {}),
+    });
     return true;
   };
 
@@ -214,6 +249,13 @@ export default function SettingsPage() {
       saveNiimbotDpi(syncedDpi);
       setNiimbotConn(getNiimbotConnectionInfo());
       const applied = applyRfidSizeIfClear(info.rfidInfo);
+      if (!applied) {
+        const rollKey = getNiimbotRollMemoryKey(info.rfidInfo);
+        if (!hasConfiguredNiimbotRoll(rollKey)) {
+          setPendingRollKey(rollKey);
+          setShowPaperSetupModal(true);
+        }
+      }
       const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
         ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
         : '';
@@ -239,6 +281,13 @@ export default function SettingsPage() {
       saveNiimbotDpi(syncedDpi);
       setNiimbotConn(getNiimbotConnectionInfo());
       const applied = applyRfidSizeIfClear(info.rfidInfo);
+      if (!applied) {
+        const rollKey = getNiimbotRollMemoryKey(info.rfidInfo);
+        if (!hasConfiguredNiimbotRoll(rollKey)) {
+          setPendingRollKey(rollKey);
+          setShowPaperSetupModal(true);
+        }
+      }
       const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
         ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
         : '';
@@ -267,12 +316,24 @@ export default function SettingsPage() {
       setNiimbotConn(getNiimbotConnectionInfo());
       if (rfid) {
         const applied = applyRfidSizeIfClear(rfid);
+        if (!applied) {
+          const rollKey = getNiimbotRollMemoryKey(rfid);
+          if (!hasConfiguredNiimbotRoll(rollKey)) {
+            setPendingRollKey(rollKey);
+            setShowPaperSetupModal(true);
+          }
+        }
         setPrinterStatus(
           applied && rfid.widthMm && rfid.heightMm
             ? `อ่าน RFID สำเร็จ: ${rfid.barcode || ''} (${rfid.widthMm}×${rfid.heightMm} mm) และปรับขนาดเริ่มต้นแล้ว`
             : `อ่าน RFID สำเร็จ: ${rfid.barcode || rfid.uuid || 'พบแท็ก RFID'}`
         );
       } else {
+        const rollKey = getNiimbotRollMemoryKey(null);
+        if (!hasConfiguredNiimbotRoll(rollKey)) {
+          setPendingRollKey(rollKey);
+          setShowPaperSetupModal(true);
+        }
         setPrinterStatus('ไม่พบแท็ก RFID บนสติกเกอร์ม้วนนี้ (ใช้ขนาดที่ตั้งเองได้ตามปกติ)');
       }
     } finally {
@@ -1340,9 +1401,18 @@ export default function SettingsPage() {
                             {niimbotConn.rfidInfo.barcode}
                           </span>
                         )}
-                        {niimbotConn.rfidInfo.widthMm && niimbotConn.rfidInfo.heightMm && (
+                        {niimbotConn.rfidInfo.widthMm && niimbotConn.rfidInfo.heightMm ? (
                           <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold">
-                            {niimbotConn.rfidInfo.widthMm}×{niimbotConn.rfidInfo.heightMm} mm
+                            ขนาดม้วน RFID: {niimbotConn.rfidInfo.widthMm}×{niimbotConn.rfidInfo.heightMm} มม. ({Math.round((niimbotConn.rfidInfo.widthMm / 10) * 10) / 10}×{Math.round((niimbotConn.rfidInfo.heightMm / 10) * 10) / 10} ซม.)
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 font-semibold">
+                            ไม่พบขนาดใน RFID — กำลังใช้ขนาดที่ตั้งเอง ({printerConfig.widthCm}×{printerConfig.heightCm} ซม.)
+                          </span>
+                        )}
+                        {niimbotConn.rfidInfo.paperType !== undefined && (
+                          <span className="px-2 py-0.5 rounded bg-white/10 text-slate-200 font-semibold">
+                            กระดาษ RFID: {formatPaperTypeLabel(niimbotConn.rfidInfo.paperType)}
                           </span>
                         )}
                         {niimbotConn.rfidInfo.remainingCount !== undefined && (
@@ -1352,7 +1422,9 @@ export default function SettingsPage() {
                         )}
                       </>
                     ) : (
-                      <span className="text-slate-400">ไม่พบแท็ก RFID (ใช้ค่าขนาดด้านล่างเป็นหลัก)</span>
+                      <span className="text-slate-300">
+                        ไม่พบแท็ก RFID — <strong className="text-amber-300">กำลังใช้ขนาดที่ตั้งเอง {printerConfig.widthCm}×{printerConfig.heightCm} ซม. ({Math.round(printerConfig.widthCm * 10)}×{Math.round(printerConfig.heightCm * 10)} มม.)</strong>
+                      </span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1360,11 +1432,25 @@ export default function SettingsPage() {
                       <button
                         type="button"
                         onClick={() => applyRfidSizeIfClear(niimbotConn.rfidInfo)}
-                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/30 text-[11px] font-bold transition"
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                          isRfidSizeMatching
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                            : 'bg-cyan-500/25 hover:bg-cyan-500/35 text-cyan-100 border-cyan-400/40'
+                        }`}
                       >
-                        ใช้ขนาดม้วนนี้
+                        {isRfidSizeMatching ? '✓ ตรงกับขนาดม้วนแล้ว' : 'นำขนาดม้วนนี้ไปใช้'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingRollKey(getNiimbotRollMemoryKey(niimbotConn.rfidInfo));
+                        setShowPaperSetupModal(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-purple-500/25 hover:bg-purple-500/35 text-purple-100 border border-purple-400/30 text-[11px] font-bold transition"
+                    >
+                      ตั้งขนาด/พื้นหลัง
+                    </button>
                     <button
                       type="button"
                       onClick={handleReadPrinterRfid}
@@ -1392,11 +1478,20 @@ export default function SettingsPage() {
             {/* Default Label Config (Fallback when not using RFID or disconnected) */}
             <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                <div>
+                <div className="space-y-1.5">
                   <h3 className="text-base font-bold text-slate-900">
                     ค่าเริ่มต้นขนาดฉลาก &amp; รูปแบบบาร์โค้ด
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-900 font-extrabold">
+                      ขนาดปัจจุบัน: {printerConfig.widthCm}×{printerConfig.heightCm} ซม. ({Math.round(printerConfig.widthCm * 10)}×{Math.round(printerConfig.heightCm * 10)} มม.)
+                      {printerConfig.splitSheet ? ` • แบ่ง 2 ดวง (${printerConfig.widthCm}×${Math.round((printerConfig.heightCm / 2) * 100) / 100} ซม.)` : ''}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-cyan-100 text-cyan-900 font-extrabold">
+                      กระดาษ: {formatPaperTypeLabel(printerConfig.paperType)} • {printerConfig.paperBackground === 'transparent' ? 'พื้นหลังใส' : 'พื้นหลังขาว'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500">
                     ใช้เป็นค่าหลักและค่าสำรองเมื่อไม่ได้เชื่อมต่อเครื่องพิมพ์หรือใช้ม้วนสติกเกอร์ที่ไม่มี RFID
                   </p>
                 </div>
@@ -1616,6 +1711,38 @@ export default function SettingsPage() {
                   >
                     {printerConfig.splitSheet ? 'เปิดอยู่ (ON)' : 'ปิดอยู่ (OFF)'}
                   </button>
+                </div>
+              </div>
+
+              {/* Paper Type Selector */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">ชนิดกระดาษสติกเกอร์ (NIIMBOT Paper Type)</div>
+                  <div className="text-[11px] text-slate-500">
+                    ใช้เมื่อพิมพ์ม้วนที่ไม่มี RFID หรือเมื่อเครื่องไม่ได้ส่งชนิดกระดาษกลับมา (ค่าเริ่มต้น: Gap)
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 1, label: 'Gap (มีช่องว่าง)' },
+                      { id: 2, label: 'Black Mark (แถบดำ)' },
+                      { id: 3, label: 'Continuous (ต่อเนื่อง)' },
+                    ] as { id: NiimbotPaperType; label: string }[]
+                  ).map((pt) => (
+                    <button
+                      key={pt.id}
+                      type="button"
+                      onClick={() => updatePrinterConfig({ paperType: pt.id })}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                        printerConfig.paperType === pt.id
+                          ? 'bg-cyan-600 text-white border-cyan-600 shadow-sm'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-cyan-400'
+                      }`}
+                    >
+                      {pt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -1991,6 +2118,25 @@ export default function SettingsPage() {
           </div>
         )}
       </main>
+
+      <NiimbotPaperSetupModal
+        isOpen={showPaperSetupModal}
+        onClose={() => setShowPaperSetupModal(false)}
+        onSkip={() => {
+          markNiimbotRollConfigured(pendingRollKey);
+          setShowPaperSetupModal(false);
+        }}
+        onConfirm={(patch) => {
+          updatePrinterConfig(patch);
+          markNiimbotRollConfigured(pendingRollKey);
+          setShowPaperSetupModal(false);
+          showToast(
+            `บันทึกขนาด ${patch.widthCm}×${patch.heightCm} ซม. (${patch.paperBackground === 'transparent' ? 'พื้นหลังใส' : 'พื้นหลังขาว'}) แล้ว`
+          );
+        }}
+        currentConfig={printerConfig}
+        rfidInfo={niimbotConn.rfidInfo}
+      />
     </div>
   );
 }

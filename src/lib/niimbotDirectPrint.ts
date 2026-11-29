@@ -587,6 +587,31 @@ function decodeAsciiSlice(bytes: Uint8Array, start: number, len: number): string
     return out.trim();
 }
 
+// Common NIIMBOT roll template codes that may not contain explicit WxH delimiters
+const NIIMBOT_ROLL_LOOKUP: Array<{
+    pattern: RegExp;
+    widthMm: number;
+    heightMm: number;
+    paperType?: 1 | 2 | 3;
+}> = [
+    { pattern: /(?:B21|B2|B1)[-_]?5030/i, widthMm: 50, heightMm: 30, paperType: 1 },
+    { pattern: /(?:B21|B2|B1)[-_]?4030/i, widthMm: 40, heightMm: 30, paperType: 1 },
+    { pattern: /(?:B21|B2|B1)[-_]?4020/i, widthMm: 40, heightMm: 20, paperType: 1 },
+    { pattern: /(?:B21|B2|B1)[-_]?3020/i, widthMm: 30, heightMm: 20, paperType: 1 },
+    { pattern: /(?:B21|B2|B1)[-_]?3015/i, widthMm: 30, heightMm: 15, paperType: 1 },
+    { pattern: /(?:B21|B2|B1)[-_]?5050/i, widthMm: 50, heightMm: 50, paperType: 1 },
+    { pattern: /(?:D11|D110)[-_]?1240/i, widthMm: 12, heightMm: 40, paperType: 1 },
+    { pattern: /(?:D11|D110)[-_]?1530/i, widthMm: 15, heightMm: 30, paperType: 1 },
+    { pattern: /(?:^|[^0-9])(5030|4030|4020|3020|3015|5050)(?:[^0-9]|$)/, widthMm: 0, heightMm: 0 },
+];
+
+function resolveNiimbotPaperType(preferred?: number): 1 | 2 | 3 {
+    if (preferred === 1 || preferred === 2 || preferred === 3) {
+        return preferred;
+    }
+    return 1; // Default: Gap Paper
+}
+
 function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
     // Empty or single-byte 0x00 indicates no RFID tag detected
     if (!data || data.length < 10 || (data.length === 1 && data[0] === 0)) {
@@ -642,17 +667,44 @@ function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
         paperType = data[offset];
     }
 
-    // Extract label dimensions (mm) from barcode/serial if encoded like "T40*30-230" or "50x30"
+    // Extract label dimensions (mm) from barcode/serial:
+    // 1. Supports decimals (e.g. "32.5*25", "T40*30-230", "50x30")
+    // 2. Falls back to NIIMBOT_ROLL_LOOKUP if no WxH delimiter is present
     let widthMm: number | undefined;
     let heightMm: number | undefined;
-    const dimSource = `${barcode} ${serial || ''}`;
-    const dimMatch = dimSource.match(/(\d{2,3})\s*[*xX×]\s*(\d{2,3})/);
+    const dimSource = `${barcode} ${serial || ''}`.trim();
+    const dimMatch = dimSource.match(/(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)/);
     if (dimMatch) {
-        const w = Number(dimMatch[1]);
-        const h = Number(dimMatch[2]);
-        if (w >= 10 && w <= 120 && h >= 10 && h <= 150) {
-            widthMm = w;
-            heightMm = h;
+        let w = Number(dimMatch[1]);
+        let h = Number(dimMatch[2]);
+        // Guard against rotated H*W encoding when width exceeds 50mm printhead but height fits
+        if (w > 50 && h >= 10 && h <= 50) {
+            [w, h] = [h, w];
+        }
+        if (Number.isFinite(w) && Number.isFinite(h) && w >= 10 && w <= 120 && h >= 10 && h <= 150) {
+            widthMm = Math.round(w * 10) / 10;
+            heightMm = Math.round(h * 10) / 10;
+        }
+    } else if (dimSource) {
+        for (const entry of NIIMBOT_ROLL_LOOKUP) {
+            const m = dimSource.match(entry.pattern);
+            if (m) {
+                if (entry.widthMm > 0 && entry.heightMm > 0) {
+                    widthMm = entry.widthMm;
+                    heightMm = entry.heightMm;
+                    if (paperType === undefined && entry.paperType) {
+                        paperType = entry.paperType;
+                    }
+                } else if (m[1] && m[1].length === 4) {
+                    const w = Number(m[1].slice(0, 2));
+                    const h = Number(m[1].slice(2, 4));
+                    if (w >= 10 && w <= 60 && h >= 10 && h <= 150) {
+                        widthMm = w;
+                        heightMm = h;
+                    }
+                }
+                break;
+            }
         }
     }
 
@@ -1512,6 +1564,7 @@ export async function printDirectToNiimbotB2Pro(
     options?: {
         density?: number; // 1..5 (default 1)
         dpi?: 203 | 300;
+        paperType?: 1 | 2 | 3;
         onProgress?: (current: number, total: number, statusText: string) => void;
     }
 ): Promise<void> {
@@ -1548,9 +1601,12 @@ export async function printDirectToNiimbotB2Pro(
 
     options?.onProgress?.(0, totalPages, 'กำลังเตรียมหัวพิมพ์ NIIMBOT B2 Pro...');
 
-    // 1. Set Print Density (0x21 -> 0x31/0x22) & Label Type (0x23 = 1 Gap Paper -> 0x33/0x24)
+    // 1. Set Print Density (0x21 -> 0x31/0x22) & Label/Paper Type (0x23: 1=Gap, 2=BlackMark, 3=Continuous -> 0x33/0x24)
+    const paperTypeByte = resolveNiimbotPaperType(
+        options?.paperType ?? detectedRfidInfo?.paperType ?? config.paperType
+    );
     await sendCommandWaitAck(0x21, [density], [0x31, 0x22], 350);
-    await sendCommandWaitAck(0x23, [0x01], [0x33, 0x24], 350);
+    await sendCommandWaitAck(0x23, [paperTypeByte], [0x33, 0x24], 350);
 
     // 2. StartJob / jcSetPrintAllTime (0x01 -> 0x02) with V4 9-byte / V5 8-byte payload
     await startNiimbotPrintJob(totalPages);
@@ -1599,6 +1655,7 @@ export async function printDirectToNiimbotB2Pro(
 export async function printNiimbotRulerTest(options?: {
     dpi?: 203 | 300;
     density?: number;
+    paperType?: 1 | 2 | 3;
     onProgress?: (msg: string) => void;
 }): Promise<void> {
     const info = getNiimbotConnectionInfo();
@@ -1714,8 +1771,9 @@ export async function printNiimbotRulerTest(options?: {
     }
 
     options?.onProgress?.('กำลังส่งพิมพ์ไม้บรรทัดวัดระยะ (300 DPI)...');
+    const paperTypeByte = resolveNiimbotPaperType(options?.paperType ?? detectedRfidInfo?.paperType);
     await sendCommandWaitAck(0x21, [density], [0x31, 0x22], 350);
-    await sendCommandWaitAck(0x23, [0x01], [0x33, 0x24], 350);
+    await sendCommandWaitAck(0x23, [paperTypeByte], [0x33, 0x24], 350);
     await startNiimbotPrintJob(1);
     await sendNiimbotPage({ widthDots, heightDots, bytesPerRow, rows }, 1);
     await sleep(100);

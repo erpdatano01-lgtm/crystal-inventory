@@ -83,9 +83,13 @@ export function generateBarcodeSvgString(text: string): string {
 }
 
 export type PrinterModelProfile = 'niimbot_b21_pro' | 'easyprint_es9920ew' | 'a4_sheet';
+export type NiimbotPaperType = 1 | 2 | 3; // 1 = Gap, 2 = Black Mark, 3 = Continuous
+export type StickerBackgroundType = 'white' | 'transparent';
 
 export interface BarcodeLabelConfig {
   printerProfile: PrinterModelProfile;
+  paperType: NiimbotPaperType;
+  paperBackground: StickerBackgroundType;
   widthCm: number;
   heightCm: number;
   paperMode: 'roll' | 'a4';
@@ -112,6 +116,8 @@ export type SplitSheetMode = 'both' | 'top' | 'bottom';
 
 export const DEFAULT_BARCODE_CONFIG: BarcodeLabelConfig = {
   printerProfile: 'niimbot_b21_pro',
+  paperType: 1,
+  paperBackground: 'white',
   widthCm: 5.0,
   heightCm: 3.0,
   paperMode: 'roll',
@@ -307,8 +313,20 @@ export function getSavedBarcodeConfig(): BarcodeLabelConfig {
         ? parsed.fontScale
         : DEFAULT_BARCODE_CONFIG.fontScale;
 
+    const paperType: NiimbotPaperType =
+      parsed.paperType === 1 || parsed.paperType === 2 || parsed.paperType === 3
+        ? parsed.paperType
+        : DEFAULT_BARCODE_CONFIG.paperType;
+
+    const paperBackground: StickerBackgroundType =
+      parsed.paperBackground === 'transparent' || parsed.paperBackground === 'white'
+        ? parsed.paperBackground
+        : DEFAULT_BARCODE_CONFIG.paperBackground;
+
     return {
       printerProfile,
+      paperType,
+      paperBackground,
       widthCm: clampNumber(parsed.widthCm, 1.5, 12, DEFAULT_BARCODE_CONFIG.widthCm),
       heightCm: clampNumber(parsed.heightCm, 1.0, 15, DEFAULT_BARCODE_CONFIG.heightCm),
       paperMode,
@@ -392,5 +410,36 @@ export function saveNiimbotDpi(dpi: 203 | 300): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(LS_NIIMBOT_DPI_KEY, String(dpi));
+  } catch {}
+}
+
+const LS_NIIMBOT_ROLL_MEMORY_KEY = 'vivida_niimbot_roll_memory_v1';
+
+export function getNiimbotRollMemoryKey(rfid?: { uuid?: string; barcode?: string } | null): string {
+  if (rfid?.uuid) return `rfid:${rfid.uuid}`;
+  if (rfid?.barcode) return `barcode:${rfid.barcode}`;
+  return 'no_rfid_default';
+}
+
+export function hasConfiguredNiimbotRoll(rollKey: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(LS_NIIMBOT_ROLL_MEMORY_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && parsed[rollKey]);
+  } catch {
+    return false;
+  }
+}
+
+export function markNiimbotRollConfigured(rollKey: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(LS_NIIMBOT_ROLL_MEMORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const next = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    next[rollKey] = true;
+    localStorage.setItem(LS_NIIMBOT_ROLL_MEMORY_KEY, JSON.stringify(next));
   } catch {}
 }
