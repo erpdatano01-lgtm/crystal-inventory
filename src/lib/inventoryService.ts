@@ -163,28 +163,45 @@ export async function createExpenseWithOptionalLot(
 
 // ------------------- PRODUCTS -------------------
 
-// Helper to infer stone shape from SKU code or product name
-export function inferShapeFromSkuOrName(sku?: string, name?: string): string {
-  const upper = (sku || '').trim().toUpperCase();
-  if (upper.startsWith('CAB-') || upper.startsWith('CAB')) return 'Cabochon';
-  if (upper.startsWith('RAW-') || upper.startsWith('RAW')) return 'Raw';
-  if (upper.startsWith('SPH-') || upper.startsWith('SPH')) return 'Sphere';
-  if (upper.startsWith('TUM-') || upper.startsWith('TUM')) return 'Tumbled';
-  if (upper.startsWith('TOW-') || upper.startsWith('TOW')) return 'Tower';
-  if (upper.startsWith('CRV-') || upper.startsWith('CRV')) return 'Carved';
-  if (upper.startsWith('FAC-') || upper.startsWith('FAC')) return 'Faceted';
-  if (upper.startsWith('PLM-') || upper.startsWith('PLM')) return 'Palm';
+/**
+ * Infer a stone shape ID from storage location, SKU prefix (including GIFT-*), or product name.
+ */
+export function inferShapeFromSkuOrName(
+  sku?: string | null,
+  name?: string | null,
+  storageLocation?: string | null,
+  customShapes?: StoneShapeItem[]
+): string {
+  const shapesList = customShapes && customShapes.length > 0 ? customShapes : getStoneShapes();
+  const loc = (storageLocation || '').trim();
+  if (loc) {
+    const byLoc = shapesList.find((s) => s.id.toLowerCase() === loc.toLowerCase());
+    if (byLoc) return byLoc.id;
+  }
+
+  const upperSku = (sku || '').trim().toUpperCase();
+  const cleanSku = upperSku.startsWith('GIFT-') ? upperSku.slice(5) : upperSku;
+  const skuPrefix = cleanSku.split('-')[0];
+  if (skuPrefix && skuPrefix !== 'DRAFT') {
+    const byCode = shapesList.find((s) => s.code.toUpperCase() === skuPrefix);
+    if (byCode) return byCode.id;
+  }
 
   const n = (name || '').toLowerCase();
-  if (n.includes('cabochon') || n.includes('หลังเบี้ย')) return 'Cabochon';
-  if (n.includes('raw') || n.includes('specimen') || n.includes('ดิบ')) return 'Raw';
-  if (n.includes('sphere') || n.includes('กลม')) return 'Sphere';
-  if (n.includes('tumbled') || n.includes('tumble') || n.includes('ทัมเบิล')) return 'Tumbled';
-  if (n.includes('tower') || n.includes('แท่ง') || n.includes('เสา')) return 'Tower';
-  if (n.includes('carved') || n.includes('แกะสลัก')) return 'Carved';
-  if (n.includes('faceted') || n.includes('เหลี่ยม')) return 'Faceted';
-  if (n.includes('palm') || n.includes('ปาล์ม')) return 'Palm';
-  return 'Cabochon';
+  if (n) {
+    const byShapeId = shapesList.find((s) => n.includes(s.id.toLowerCase()));
+    if (byShapeId) return byShapeId.id;
+    if (n.includes('หลังเบี้ย')) return 'Cabochon';
+    if (n.includes('specimen') || n.includes('ดิบ')) return 'Raw';
+    if (n.includes('กลม')) return 'Sphere';
+    if (n.includes('tumble') || n.includes('ทัมเบิล')) return 'Tumbled';
+    if (n.includes('แท่ง') || n.includes('เสา')) return 'Tower';
+    if (n.includes('แกะสลัก')) return 'Carved';
+    if (n.includes('เหลี่ยม')) return 'Faceted';
+    if (n.includes('ปาล์ม')) return 'Palm';
+  }
+
+  return shapesList[0]?.id || 'Cabochon';
 }
 
 // Auto-clean legacy default placeholders (e.g. '5A High Grade / บราซิล', 'ตู้โชว์ A-01', 'A-01')
@@ -453,6 +470,20 @@ export function generateGiftSku(
     candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
   }
   return candidate;
+}
+
+/**
+ * Build the default product name from stone type, shape, and freebie flag.
+ */
+export function buildAutoProductName(
+  stoneType: string,
+  shapeId: string,
+  isFreebie = false
+): string {
+  const stone = stoneType.trim();
+  const shape = shapeId.trim();
+  const base = [stone, shape].filter(Boolean).join(' ');
+  return isFreebie ? `${base} (ของแถม)` : base;
 }
 
 // Delete product

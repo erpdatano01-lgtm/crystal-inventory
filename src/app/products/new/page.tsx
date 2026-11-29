@@ -12,6 +12,7 @@ import {
   createProduct,
   generateSmartSku,
   generateGiftSku,
+  buildAutoProductName,
 } from '@/lib/inventoryService';
 import {
   StockLot,
@@ -83,6 +84,7 @@ export default function NewProductPage() {
   const [stoneType, setStoneType] = useState<string>('Amethyst');
   const [sku, setSku] = useState<string>('');
   const [name, setName] = useState<string>('');
+  const [nameEditedManually, setNameEditedManually] = useState<boolean>(false);
   const [itemType, setItemType] = useState<ItemType>('UNIQUE');
   const [weightGrams, setWeightGrams] = useState<string>('');
   const [dimensions, setDimensions] = useState<string>('');
@@ -162,7 +164,10 @@ export default function NewProductPage() {
 
             // Pre-fill form fields
             if (dup.lot_id) setLotId(dup.lot_id);
-            setName(dup.name || '');
+            setName(dup.name || buildAutoProductName(stoneToUse, shapeToUse, false));
+            setNameEditedManually(
+              Boolean(dup.name && dup.name !== buildAutoProductName(stoneToUse, shapeToUse, false))
+            );
             setItemType(dup.item_type || 'UNIQUE');
             if (dup.grade_origin) setGradeOrigin(dup.grade_origin);
             if (dup.storage_location) setStorageLocation(dup.storage_location);
@@ -209,6 +214,8 @@ export default function NewProductPage() {
           loadedStones
         );
         setSku(initialSku);
+        setName(buildAutoProductName(initialStone, initialShape, false));
+        setNameEditedManually(false);
 
         // Check URL params for ?mode=freebie or ?type=freebie or ?mode=full
         if (typeof window !== 'undefined') {
@@ -233,7 +240,8 @@ export default function NewProductPage() {
               customStones: loadedStones,
             });
             setSku(giftSku);
-            setName(`${initialStone} ${initialShape} (ของแถม)`);
+            setName(buildAutoProductName(initialStone, initialShape, true));
+            setNameEditedManually(false);
           }
         }
       } finally {
@@ -289,6 +297,7 @@ export default function NewProductPage() {
     setAccessoryPreset(presetKey);
     const p = ACCESSORY_PRESETS[presetKey] || ACCESSORY_PRESETS.CUSTOM;
     setName(p.name);
+    setNameEditedManually(false);
     setCostPrice(String(p.defaultCost));
     setSellingPrice('0');
     setMinPrice('0');
@@ -318,6 +327,9 @@ export default function NewProductPage() {
           customStones: stones,
         });
         setSku(giftSku);
+        if (!nameEditedManually) {
+          setName(buildAutoProductName(stoneType, stoneShape, true));
+        }
         if (costZeroFromLot && lotId) {
           setCostPrice('0');
         }
@@ -325,6 +337,9 @@ export default function NewProductPage() {
     } else {
       const regSku = generateSmartSku(stoneType, existingSkus, stoneShape, shapes, stones);
       setSku(regSku);
+      if (!nameEditedManually) {
+        setName(buildAutoProductName(stoneType, stoneShape, false));
+      }
       setSellingPrice('');
       setMinPrice('');
       if (itemType === 'BULK' && qtyOnHand === 50) {
@@ -347,14 +362,15 @@ export default function NewProductPage() {
         customStones: stones,
       });
       setSku(giftSku);
-      setName(`${stoneType} ${stoneShape} (ของแถม)`);
+      setName(buildAutoProductName(stoneType, stoneShape, true));
+      setNameEditedManually(false);
       if (costZeroFromLot && lotId) {
         setCostPrice('0');
       }
     }
   };
 
-  // When stoneShape changes, auto-generate new SKU and auto-sync storage location
+  // When stoneShape changes, auto-generate new SKU, update product name, and sync storage location
   const handleStoneShapeChange = (newShape: string) => {
     const prevShape = stoneShape;
     setStoneShape(newShape);
@@ -369,6 +385,10 @@ export default function NewProductPage() {
       : generateSmartSku(stoneType, existingSkus, newShape, shapes, stones);
     setSku(newSku);
 
+    if (!nameEditedManually) {
+      setName(buildAutoProductName(stoneType, newShape, isFreebie));
+    }
+
     // Keep storageLocation separated by shape if empty or previously matching a shape
     if (
       !storageLocation ||
@@ -379,7 +399,7 @@ export default function NewProductPage() {
     }
   };
 
-  // When stoneType changes, auto-generate new SKU if not customized
+  // When stoneType changes, auto-generate new SKU and update product name if not manually customized
   const handleStoneTypeChange = (newType: string) => {
     setStoneType(newType);
     const newSku = isFreebie
@@ -393,9 +413,8 @@ export default function NewProductPage() {
       : generateSmartSku(newType, existingSkus, stoneShape, shapes, stones);
     setSku(newSku);
 
-    // Also suggest name if empty
-    if (!name || name.includes('Cluster') || name.includes('Point') || name.includes('Sphere')) {
-      setName(isFreebie ? `${newType} ${stoneShape} (ของแถม)` : `${newType} ${stoneShape}`);
+    if (!nameEditedManually) {
+      setName(buildAutoProductName(newType, stoneShape, isFreebie));
     }
   };
 
@@ -1196,13 +1215,29 @@ export default function NewProductPage() {
                   <label className="text-xs font-semibold text-slate-700">
                     ชื่อสินค้า / ผลึกหิน (Product Name) *
                   </label>
+                  {nameEditedManually && !(isFreebie && freebieKind === 'ACCESSORY') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setName(buildAutoProductName(stoneType, stoneShape, isFreebie));
+                        setNameEditedManually(false);
+                      }}
+                      className="text-[10px] font-semibold text-purple-600 hover:text-purple-800 hover:underline transition"
+                    >
+                      🔄 ตั้งชื่ออัตโนมัติ
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
                   required
                   placeholder="เช่น Uruguay Amethyst Deep Purple Cluster"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setName(val);
+                    setNameEditedManually(val.trim().length > 0);
+                  }}
                   className="w-full h-11 px-3.5 text-base sm:text-sm placeholder:text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-semibold transition"
                 />
               </div>

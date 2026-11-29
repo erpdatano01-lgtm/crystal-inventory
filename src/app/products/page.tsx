@@ -14,6 +14,9 @@ import {
   isStoneFreebie,
   isStoneProduct,
   generateSmartSku,
+  generateGiftSku,
+  inferShapeFromSkuOrName,
+  buildAutoProductName,
 } from '@/lib/inventoryService';
 import {
   Product,
@@ -140,6 +143,8 @@ export default function ProductsPage() {
   // Edit Modal
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editForm, setEditForm] = useState<Partial<Product>>({});
+  const [editShape, setEditShape] = useState<string>('Sphere');
+  const [editNameManuallyEdited, setEditNameManuallyEdited] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
   const [stones, setStones] = useState<StoneTypeItem[]>([]);
   const [shapes, setShapes] = useState<StoneShapeItem[]>([]);
@@ -241,22 +246,56 @@ export default function ProductsPage() {
   };
 
   const openEditModal = (product: Product) => {
+    const detectedShape = inferShapeFromSkuOrName(
+      product.sku,
+      product.name,
+      product.storage_location,
+      shapes
+    );
+    const hasRealStone = Boolean(product.stone_type && product.stone_type !== 'รอระบุชนิดหิน');
+    const detectedStone = hasRealStone ? product.stone_type : stones[0]?.id || 'Amethyst';
+    const isFreebieItem = Boolean(product.is_freebie || product.sku?.startsWith('GIFT'));
+    const isDraftSku = Boolean(product.sku?.startsWith('DRAFT-'));
+    const isDraftAutoName =
+      !product.name ||
+      product.name.startsWith('หินรอลงข้อมูล') ||
+      /^.+\s#\d+$/.test(product.name.trim());
+    const otherSkus = products.filter((p) => p.id !== product.id).map((p) => p.sku);
+
+    const autoSku = isDraftSku
+      ? isFreebieItem
+        ? generateGiftSku(otherSkus, {
+            isStone: true,
+            stoneType: detectedStone,
+            shapeId: detectedShape,
+            customShapes: shapes,
+            customStones: stones,
+          })
+        : generateSmartSku(detectedStone, otherSkus, detectedShape, shapes, stones)
+      : product.sku;
+
+    const autoName = buildAutoProductName(detectedStone, detectedShape, isFreebieItem);
+    const initialName = isDraftAutoName ? autoName : product.name;
+    const isManualName = !isDraftAutoName && Boolean(product.name && product.name.trim() !== autoName);
+
     setEditingProduct(product);
+    setEditShape(detectedShape);
+    setEditNameManuallyEdited(isManualName);
     setEditForm({
-      sku: product.sku,
+      sku: autoSku,
       lot_id: product.lot_id,
       status: product.status,
       item_type: product.item_type || 'UNIQUE',
-      is_freebie: Boolean(product.sku?.startsWith('GIFT')),
-      name: product.name,
-      stone_type: product.stone_type,
+      is_freebie: isFreebieItem,
+      name: initialName,
+      stone_type: detectedStone,
       weight_grams: product.weight_grams,
       dimensions: product.dimensions,
-      grade_origin: product.grade_origin,
+      grade_origin: product.grade_origin === 'รอลงข้อมูลเพิ่มเติม' ? '' : product.grade_origin,
       cost_price: product.cost_price,
       selling_price: product.selling_price,
       min_price: product.min_price,
-      storage_location: product.storage_location,
+      storage_location: product.storage_location || detectedShape,
       campaign_tag: product.campaign_tag || null,
       qty_on_hand: product.qty_on_hand,
       r2_thumbnail_url: product.r2_thumbnail_url,
@@ -265,6 +304,69 @@ export default function ProductsPage() {
     });
     setActiveModalProduct(null);
   };
+
+  const editOtherSkus = useMemo(
+    () => products.filter((p) => p.id !== editingProduct?.id).map((p) => p.sku),
+    [products, editingProduct?.id]
+  );
+
+  const syncEditIdentity = (updates: {
+    shape?: string;
+    stone?: string;
+    freebie?: boolean;
+  }) => {
+    const prevShape = editShape;
+    const nextShape = updates.shape ?? editShape;
+    const nextStone = updates.stone ?? (editForm.stone_type || stones[0]?.id || 'Amethyst');
+    const nextFreebie = updates.freebie ?? Boolean(editForm.is_freebie);
+
+    if (updates.shape !== undefined) {
+      setEditShape(nextShape);
+    }
+
+    const nextSku = nextFreebie
+      ? generateGiftSku(editOtherSkus, {
+          isStone: true,
+          stoneType: nextStone,
+          shapeId: nextShape,
+          customShapes: shapes,
+          customStones: stones,
+        })
+      : generateSmartSku(nextStone, editOtherSkus, nextShape, shapes, stones);
+
+    setEditForm((f) => {
+      const prevLoc = (f.storage_location || '').trim();
+      const shouldSyncLoc =
+        updates.shape !== undefined &&
+        (!prevLoc || prevLoc === prevShape || shapes.some((s) => s.id === prevLoc));
+
+      return {
+        ...f,
+        stone_type: nextStone,
+        is_freebie: nextFreebie,
+        sku: nextSku,
+        ...(nextFreebie ? { selling_price: 0, min_price: 0 } : {}),
+        ...(shouldSyncLoc ? { storage_location: nextShape } : {}),
+        ...(!editNameManuallyEdited
+          ? { name: buildAutoProductName(nextStone, nextShape, nextFreebie) }
+          : {}),
+      };
+    });
+  };
+
+  const editSelectedLot = editForm.lot_id ? lots.find((l) => l.id === editForm.lot_id) : undefined;
+  const editLotProducts = editSelectedLot
+    ? products.filter((p) => p.lot_id === editSelectedLot.id)
+    : [];
+  const editLotCount = editLotProducts.length;
+  const editLotTotalWeight = editLotProducts.reduce(
+    (sum, p) => sum + (Number(p.weight_grams) || 0),
+    0
+  );
+  const editLotAllocatedCost = editLotProducts.reduce(
+    (sum, p) => sum + (Number(p.cost_price) || 0),
+    0
+  );
 
   const conflictingEditSkuProduct = editingProduct
     ? products.find(
@@ -1477,7 +1579,7 @@ export default function ProductsPage() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full max-h-[90dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl cursor-default"
+              className="bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full max-h-[90dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl cursor-default"
             >
               {/* Sticky Modal Header */}
               <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-3.5 border-b border-slate-100 bg-white gap-2">
@@ -1487,7 +1589,9 @@ export default function ProductsPage() {
                   </div>
                   <div className="min-w-0">
                     <h3 className="font-bold text-slate-900 text-sm truncate">แก้ไขข้อมูลสินค้า</h3>
-                    <p className="text-xs text-slate-500 font-mono truncate">{editingProduct.sku}</p>
+                    <p className="text-xs text-slate-500 font-mono truncate">
+                      {editForm.sku || editingProduct.sku}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -1512,64 +1616,225 @@ export default function ProductsPage() {
               </div>
 
               {/* Scrollable Edit Form Fields */}
-              <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-semibold text-slate-600">
-                        รหัส SKU <span className="text-red-500">*</span>
-                      </label>
-                      {editForm.sku?.startsWith('DRAFT-') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetStone =
-                              editForm.stone_type && editForm.stone_type !== 'รอระบุชนิดหิน'
-                                ? editForm.stone_type
-                                : stones[0]?.id || 'Amethyst';
-                            const targetShape =
-                              editForm.storage_location || shapes[0]?.id || 'Raw';
-                            const allSkus = products.map((p) => p.sku);
-                            const nextSku = generateSmartSku(
-                              targetStone,
-                              allSkus,
-                              targetShape,
-                              shapes,
-                              stones
-                            );
-                            setEditForm((f) => ({
-                              ...f,
-                              sku: nextSku,
-                              stone_type: targetStone,
-                              name:
-                                f.name?.startsWith('หินรอลงข้อมูล')
-                                  ? `${targetStone} ${targetShape}`
-                                  : f.name,
-                            }));
-                          }}
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 transition"
-                        >
-                          ✨ เจน SKU จริง
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      value={editForm.sku || ''}
-                      onChange={(e) => setEditForm((f) => ({ ...f, sku: e.target.value.toUpperCase() }))}
-                      className={`w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm font-mono font-bold focus:outline-none focus:ring-2 ${
-                        conflictingEditSkuProduct
-                          ? 'border-2 border-rose-500 bg-rose-50 text-rose-900 focus:ring-rose-500'
-                          : 'border border-slate-200 text-purple-800 focus:ring-blue-400'
-                      }`}
-                    />
-                    {conflictingEditSkuProduct && (
-                      <p className="text-[11px] font-bold text-rose-600 mt-1">
-                        ⚠️ รหัส SKU นี้ซ้ำกับ &quot;{conflictingEditSkuProduct.name}&quot;
-                      </p>
-                    )}
+              <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5">
+                {/* SECTION 1: LOT REFERENCE & SKU GENERATION (Identical to /products/new) */}
+                <div className="p-4 bg-gradient-to-r from-purple-50/80 via-white to-indigo-50/80 border border-purple-200 rounded-2xl space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-purple-600" />
+                      1. อ้างอิงล็อตสินค้า &amp; รหัส SKU
+                    </span>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
+                      Auto Generated
+                    </span>
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    {/* Lot ID */}
+                    <div>
+                      <div className="h-6 flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          ล็อตนำเข้า (Lot ID)
+                        </label>
+                        {editSelectedLot && (
+                          <span className="text-[10px] text-purple-700 font-bold bg-purple-100 px-1.5 py-0.5 rounded">
+                            ฿{Number(editSelectedLot.total_cost || 0).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        value={editForm.lot_id || ''}
+                        onChange={(e) => setEditForm((f) => ({ ...f, lot_id: e.target.value || null }))}
+                        className="w-full h-11 px-3.5 text-base sm:text-sm bg-white border border-purple-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-medium transition"
+                      >
+                        <option value="">-- ไม่ระบุล็อต (หินรับเข้าเดี่ยว) --</option>
+                        {lots.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.lot_code} (ทุนรวม: ฿{Number(l.total_cost || 0).toLocaleString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Stone Shape */}
+                    <div>
+                      <div className="h-6 flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          รูปทรง (Shape) *
+                        </label>
+                        <Link
+                          href="/settings"
+                          target="_blank"
+                          className="text-[10px] text-purple-600 hover:text-purple-800 font-bold hover:underline inline-flex items-center gap-1"
+                        >
+                          ⚙️ จัดการทรง
+                        </Link>
+                      </div>
+                      <select
+                        value={editShape}
+                        onChange={(e) => syncEditIdentity({ shape: e.target.value })}
+                        className="w-full h-11 px-3.5 text-base sm:text-sm bg-white border border-purple-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-semibold text-purple-900 transition"
+                      >
+                        {shapes.map((sh) => (
+                          <option key={sh.id} value={sh.id}>
+                            {sh.label} [{sh.code}]
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Stone Type */}
+                    <div>
+                      <div className="h-6 flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          ชนิดหิน (Stone Type) *
+                        </label>
+                        <Link
+                          href="/settings"
+                          target="_blank"
+                          className="text-[10px] text-purple-600 hover:text-purple-800 font-bold hover:underline inline-flex items-center gap-1"
+                        >
+                          ⚙️ จัดการหิน
+                        </Link>
+                      </div>
+                      <StoneTypeCombobox
+                        value={editForm.stone_type || ''}
+                        onChange={(val) => syncEditIdentity({ stone: val })}
+                        stones={stones}
+                        onAddNewStone={(newStone) => {
+                          setStones((prev) => {
+                            const next = [...prev.filter((s) => s.id !== newStone.id), newStone];
+                            saveStoneTypes(next);
+                            return next;
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Real-time Lot Progress Card */}
+                  {editSelectedLot && (
+                    <div className="p-2.5 bg-white/80 border border-purple-200 rounded-xl grid grid-cols-3 gap-2 text-[11px]">
+                      <div className="p-1.5 rounded-lg bg-purple-50/60">
+                        <span className="text-slate-500 block text-[10px]">ลงแล้วในระบบ</span>
+                        <span className="font-bold text-purple-800 text-sm">{editLotCount}</span>
+                        <span className="text-slate-400 text-[10px]"> ชิ้น</span>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-indigo-50/60">
+                        <span className="text-slate-500 block text-[10px]">น้ำหนักที่ลงแล้ว</span>
+                        <span className="font-bold text-indigo-800 text-sm">
+                          {editLotTotalWeight.toLocaleString()}
+                        </span>
+                        <span className="text-slate-400 text-[10px]">
+                          {editSelectedLot.total_weight_grams
+                            ? ` / ${editSelectedLot.total_weight_grams.toLocaleString()}g`
+                            : ' g'}
+                        </span>
+                      </div>
+                      <div className="p-1.5 rounded-lg bg-emerald-50/60">
+                        <span className="text-slate-500 block text-[10px]">ทุนที่กระจายแล้ว</span>
+                        <span className="font-bold text-emerald-700 text-sm">
+                          ฿{editLotAllocatedCost.toLocaleString()}
+                        </span>
+                        <span className="text-slate-400 text-[10px]">
+                          {editSelectedLot.total_cost
+                            ? ` / ฿${editSelectedLot.total_cost.toLocaleString()}`
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SKU & Product Name */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1">
+                    <div>
+                      <div className="h-6 flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          รหัสสินค้า (SKU) *
+                        </label>
+                        {conflictingEditSkuProduct ? (
+                          <button
+                            type="button"
+                            onClick={() => syncEditIdentity({})}
+                            className="text-[10px] font-bold text-rose-700 bg-rose-100 hover:bg-rose-200 px-1.5 py-0.5 rounded border border-rose-300 transition"
+                          >
+                            ✨ เจนใหม่ไม่ซ้ำ
+                          </button>
+                        ) : (
+                          !editingProduct.sku.startsWith('DRAFT-') &&
+                          editForm.sku !== editingProduct.sku && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditForm((f) => ({ ...f, sku: editingProduct.sku }))
+                              }
+                              className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 hover:underline transition"
+                            >
+                              ↩️ รหัสเดิม
+                            </button>
+                          )
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={editForm.sku || ''}
+                        onChange={(e) =>
+                          setEditForm((f) => ({ ...f, sku: e.target.value.toUpperCase() }))
+                        }
+                        className={`w-full h-11 px-3.5 text-base sm:text-sm bg-white rounded-xl outline-none font-mono font-black transition ${
+                          conflictingEditSkuProduct
+                            ? 'border-2 border-rose-500 text-rose-900 focus:ring-2 focus:ring-rose-500 bg-rose-50/40'
+                            : 'border border-purple-300 text-purple-900 focus:ring-2 focus:ring-purple-500'
+                        }`}
+                      />
+                      {conflictingEditSkuProduct && (
+                        <p className="text-[11px] font-bold text-rose-600 mt-1">
+                          ⚠️ รหัส SKU นี้ซ้ำกับ &quot;{conflictingEditSkuProduct.name}&quot;
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <div className="h-6 flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          ชื่อสินค้า / ผลึกหิน (Product Name) *
+                        </label>
+                        {editNameManuallyEdited && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditNameManuallyEdited(false);
+                              setEditForm((f) => ({
+                                ...f,
+                                name: buildAutoProductName(
+                                  f.stone_type || stones[0]?.id || 'Amethyst',
+                                  editShape,
+                                  Boolean(f.is_freebie)
+                                ),
+                              }));
+                            }}
+                            className="text-[10px] font-semibold text-purple-600 hover:text-purple-800 hover:underline transition"
+                          >
+                            🔄 ตั้งชื่ออัตโนมัติ
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="เช่น Uruguay Amethyst Deep Purple Cluster"
+                        value={editForm.name || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditForm((f) => ({ ...f, name: val }));
+                          setEditNameManuallyEdited(val.trim().length > 0);
+                        }}
+                        className="w-full h-11 px-3.5 text-base sm:text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none font-semibold transition"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1">
                       สถานะสต็อก
@@ -1589,20 +1854,32 @@ export default function ProductsPage() {
 
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1">
-                      ผูกกับล็อตสินค้า (Lot)
+                      สถานะของแถม
                     </label>
-                    <select
-                      value={editForm.lot_id || ''}
-                      onChange={(e) => setEditForm((f) => ({ ...f, lot_id: e.target.value || null }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-white"
-                    >
-                      <option value="">-- ไม่ผูกล็อต --</option>
-                      {lots.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.lot_code} (ทุนรวม ฿{Number(l.total_cost || 0).toLocaleString()})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => syncEditIdentity({ freebie: false })}
+                        className={`py-2 text-xs font-bold rounded-lg transition ${
+                          !editForm.is_freebie
+                            ? 'bg-white text-purple-700 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        💎 สินค้าขายปกติ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => syncEditIdentity({ freebie: true })}
+                        className={`py-2 text-xs font-bold rounded-lg transition ${
+                          editForm.is_freebie
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        🎁 ของแถม (฿0)
+                      </button>
+                    </div>
                   </div>
 
                   <div>
@@ -1618,74 +1895,6 @@ export default function ProductsPage() {
                       <option value="BULK">เหมาล็อต / มีหลายชิ้น (Bulk Item)</option>
                     </select>
                   </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">
-                      สถานะของแถม
-                    </label>
-                    <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditForm((f) => ({
-                            ...f,
-                            is_freebie: false,
-                            sku: (f.sku || '').replace(/^GIFT-/, ''),
-                          }))
-                        }
-                        className={`py-2 text-xs font-bold rounded-lg transition ${
-                          !editForm.is_freebie
-                            ? 'bg-white text-purple-700 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        💎 สินค้าขายปกติ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditForm((f) => ({
-                            ...f,
-                            is_freebie: true,
-                            sku: f.sku?.startsWith('GIFT-') ? f.sku : `GIFT-${f.sku || ''}`,
-                            selling_price: 0,
-                          }))
-                        }
-                        className={`py-2 text-xs font-bold rounded-lg transition ${
-                          editForm.is_freebie
-                            ? 'bg-emerald-600 text-white shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        🎁 ของแถม (฿0)
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">ชื่อสินค้า</label>
-                    <input
-                      type="text"
-                      value={editForm.name || ''}
-                      onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">ชนิดหิน</label>
-                    <StoneTypeCombobox
-                      value={editForm.stone_type || ''}
-                      onChange={(val) => setEditForm((f) => ({ ...f, stone_type: val }))}
-                      stones={stones}
-                      onAddNewStone={(newStone) => {
-                        setStones((prev) => {
-                          const next = [...prev.filter((s) => s.id !== newStone.id), newStone];
-                          saveStoneTypes(next);
-                          return next;
-                        });
-                      }}
-                    />
-                  </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1">น้ำหนัก (กรัม)</label>
                     <input
@@ -1700,23 +1909,7 @@ export default function ProductsPage() {
                     <DimensionInputs
                       value={editForm.dimensions || ''}
                       onChange={(val) => setEditForm((f) => ({ ...f, dimensions: val }))}
-                      stoneShape={
-                        editForm.sku?.startsWith('SPH')
-                          ? 'Sphere'
-                          : editForm.sku?.startsWith('TOW')
-                          ? 'Tower'
-                          : editForm.sku?.startsWith('CAB')
-                          ? 'Cabochon'
-                          : editForm.sku?.startsWith('PLM')
-                          ? 'Palm'
-                          : editForm.sku?.startsWith('TUM')
-                          ? 'Tumbled'
-                          : editForm.sku?.startsWith('FAC')
-                          ? 'Faceted'
-                          : editForm.sku?.startsWith('CRV')
-                          ? 'Carved'
-                          : 'Raw'
-                      }
+                      stoneShape={editShape}
                     />
                   </div>
                   <div>
@@ -1751,14 +1944,14 @@ export default function ProductsPage() {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-400"
                     />
                     <datalist id="edit-storage-locations-list">
-                      {STONE_SHAPES.map((sh) => (
+                      {shapes.map((sh) => (
                         <option key={sh.id} value={sh.id}>
                           {sh.label}
                         </option>
                       ))}
                     </datalist>
                     <div className="flex flex-wrap gap-1 mt-1.5">
-                      {STONE_SHAPES.map((sh) => (
+                      {shapes.map((sh) => (
                         <button
                           key={sh.id}
                           type="button"
