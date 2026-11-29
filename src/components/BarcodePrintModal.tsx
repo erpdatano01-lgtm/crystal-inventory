@@ -13,6 +13,10 @@ import {
   getLabelSlotHeightCm,
   getSavedBarcodeConfig,
   saveBarcodeConfig,
+  getSavedNiimbotDensity,
+  saveNiimbotDensity,
+  getSavedNiimbotDpi,
+  saveNiimbotDpi,
 } from '@/lib/barcodeGenerator';
 import {
   connectNiimbotBluetooth,
@@ -22,8 +26,10 @@ import {
   onNiimbotConnectionChange,
   printDirectToNiimbotB2Pro,
   printNiimbotRulerTest,
+  readNiimbotRfid,
   NiimbotConnectionInfo,
   NiimbotPrintQueueItem,
+  NiimbotRfidInfo,
   setNiimbotDpi,
 } from '@/lib/niimbotDirectPrint';
 import {
@@ -75,36 +81,13 @@ export default function BarcodePrintModal({
   const [isExportingImage, setIsExportingImage] = useState(false);
 
   // Direct NIIMBOT B21 / B2 Pro Web Bluetooth / Web Serial states
-  const LS_NIIMBOT_DENSITY_KEY = 'vivida_niimbot_density';
-  const LS_NIIMBOT_DPI_KEY = 'vivida_niimbot_dpi';
-
   const [niimbotConn, setNiimbotConn] = useState<NiimbotConnectionInfo>(() =>
     getNiimbotConnectionInfo()
   );
-  const [niimbotDensity, setNiimbotDensity] = useState<number>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('vivida_niimbot_density');
-        if (saved) {
-          const val = Number(saved);
-          if (Number.isInteger(val) && val >= 1 && val <= 5) return val;
-        }
-      } catch {}
-    }
-    return 1; // Default to heat 1 (ร้อน 1)
-  });
-  const [niimbotDpiState, setNiimbotDpiState] = useState<203 | 300>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('vivida_niimbot_dpi');
-        if (saved === '203' || saved === '300') {
-          return Number(saved) as 203 | 300;
-        }
-      } catch {}
-    }
-    return 300; // Default to 300 DPI
-  });
+  const [niimbotDensity, setNiimbotDensity] = useState<number>(() => getSavedNiimbotDensity());
+  const [niimbotDpiState, setNiimbotDpiState] = useState<203 | 300>(() => getSavedNiimbotDpi());
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isReadingRfid, setIsReadingRfid] = useState(false);
   const [isDirectPrinting, setIsDirectPrinting] = useState(false);
   const [directPrintStatus, setDirectPrintStatus] = useState<string>('');
   const [directPrintError, setDirectPrintError] = useState<string>('');
@@ -125,21 +108,13 @@ export default function BarcodePrintModal({
 
   const handleSetNiimbotDensity = (lvl: number) => {
     setNiimbotDensity(lvl);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(LS_NIIMBOT_DENSITY_KEY, String(lvl));
-      } catch {}
-    }
+    saveNiimbotDensity(lvl);
   };
 
   const handleSetNiimbotDpi = (dpiVal: 203 | 300) => {
     setNiimbotDpiState(dpiVal);
     setNiimbotDpi(dpiVal);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(LS_NIIMBOT_DPI_KEY, String(dpiVal));
-      } catch {}
-    }
+    saveNiimbotDpi(dpiVal);
   };
 
   // Load saved config, sync localStorage settings, subscribe connection state, and initialize selected product copies
@@ -151,23 +126,11 @@ export default function BarcodePrintModal({
     setDirectPrintStatus('');
     setDirectPrintError('');
 
-    if (typeof window !== 'undefined') {
-      try {
-        const savedDensity = localStorage.getItem(LS_NIIMBOT_DENSITY_KEY);
-        if (savedDensity) {
-          const val = Number(savedDensity);
-          if (Number.isInteger(val) && val >= 1 && val <= 5) {
-            setNiimbotDensity(val);
-          }
-        }
-        const savedDpi = localStorage.getItem(LS_NIIMBOT_DPI_KEY);
-        if (savedDpi === '203' || savedDpi === '300') {
-          const dpiNum = Number(savedDpi) as 203 | 300;
-          setNiimbotDpiState(dpiNum);
-          setNiimbotDpi(dpiNum);
-        }
-      } catch {}
-    }
+    const savedDensity = getSavedNiimbotDensity();
+    setNiimbotDensity(savedDensity);
+    const savedDpi = getSavedNiimbotDpi();
+    setNiimbotDpiState(savedDpi);
+    setNiimbotDpi(savedDpi);
 
     const unsubscribe = onNiimbotConnectionChange((info) => {
       setNiimbotConn(info);
@@ -348,6 +311,14 @@ export default function BarcodePrintModal({
 
   const metrics = getScaledMetrics(config.widthCm, slotHeightCm, config.fontScale);
 
+  const applyRfidSizeIfClear = (rfid?: NiimbotRfidInfo | null): boolean => {
+    if (!rfid?.widthMm || !rfid?.heightMm) return false;
+    const wCm = Math.min(5.0, Math.max(1.5, Math.round((rfid.widthMm / 10) * 10) / 10));
+    const hCm = Math.min(15.0, Math.max(1.0, Math.round((rfid.heightMm / 10) * 10) / 10));
+    updateConfig({ widthCm: wCm, heightCm: hCm });
+    return true;
+  };
+
   // Direct Web Bluetooth / Web Serial connection handlers for NIIMBOT B2 Pro
   const handleConnectBluetooth = async () => {
     if (isConnecting || isDirectPrinting) return;
@@ -359,7 +330,11 @@ export default function BarcodePrintModal({
       const syncedDpi = info.detectedDpi ?? niimbotDpiState;
       handleSetNiimbotDpi(syncedDpi);
       setNiimbotConn(getNiimbotConnectionInfo());
-      setDirectPrintStatus(`เชื่อมต่อสำเร็จ: ${info.deviceName} (${syncedDpi} DPI) พร้อมสั่งปริ้นทันที!`);
+      const applied = applyRfidSizeIfClear(info.rfidInfo);
+      const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
+        ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
+        : '';
+      setDirectPrintStatus(`เชื่อมต่อสำเร็จ: ${info.deviceName} (${syncedDpi} DPI)${rfidNote}`);
     } catch (err: any) {
       setDirectPrintStatus('');
       setDirectPrintError(err?.message || 'ไม่สามารถเชื่อมต่อ Bluetooth ได้');
@@ -378,12 +353,38 @@ export default function BarcodePrintModal({
       const syncedDpi = info.detectedDpi ?? niimbotDpiState;
       handleSetNiimbotDpi(syncedDpi);
       setNiimbotConn(getNiimbotConnectionInfo());
-      setDirectPrintStatus(`เชื่อมต่อสาย USB สำเร็จ: ${info.deviceName} (${syncedDpi} DPI) พร้อมสั่งปริ้นทันที!`);
+      const applied = applyRfidSizeIfClear(info.rfidInfo);
+      const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
+        ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
+        : '';
+      setDirectPrintStatus(`เชื่อมต่อสาย USB สำเร็จ: ${info.deviceName} (${syncedDpi} DPI)${rfidNote}`);
     } catch (err: any) {
       setDirectPrintStatus('');
       setDirectPrintError(err?.message || 'ไม่สามารถเชื่อมต่อสาย USB ได้');
     } finally {
       setIsConnecting(false);
+    }
+  };
+
+  const handleReadNiimbotRfid = async () => {
+    if (isReadingRfid || isDirectPrinting || !niimbotConn.connected) return;
+    setIsReadingRfid(true);
+    setDirectPrintError('');
+    try {
+      const rfid = await readNiimbotRfid();
+      setNiimbotConn(getNiimbotConnectionInfo());
+      if (rfid) {
+        const applied = applyRfidSizeIfClear(rfid);
+        setDirectPrintStatus(
+          applied && rfid.widthMm && rfid.heightMm
+            ? `อ่าน RFID สำเร็จ: ${rfid.barcode || ''} (${rfid.widthMm}×${rfid.heightMm} mm) และปรับขนาดฉลากให้แล้ว`
+            : `อ่าน RFID สำเร็จ: ${rfid.barcode || rfid.uuid || 'พบแท็ก RFID'}`
+        );
+      } else {
+        setDirectPrintStatus('ไม่พบแท็ก RFID บนสติกเกอร์ม้วนนี้ (สามารถตั้งขนาดเองได้ตามปกติ)');
+      }
+    } finally {
+      setIsReadingRfid(false);
     }
   };
 
@@ -1477,6 +1478,68 @@ export default function BarcodePrintModal({
                     ⚙️ ตั้งค่า: ความร้อน {niimbotDensity} • ความละเอียด {niimbotDpiState} DPI (จำค่าถาวร)
                   </span>
                 </div>
+
+                {/* Compact RFID Roll Info Bar (shown only when connected) */}
+                {niimbotConn.connected && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                      <span className="font-bold text-cyan-300">RFID:</span>
+                      {niimbotConn.rfidInfo ? (
+                        <>
+                          {niimbotConn.rfidInfo.barcode && (
+                            <span className="font-mono font-bold text-white">
+                              {niimbotConn.rfidInfo.barcode}
+                            </span>
+                          )}
+                          {niimbotConn.rfidInfo.widthMm && niimbotConn.rfidInfo.heightMm && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold">
+                              {niimbotConn.rfidInfo.widthMm}×{niimbotConn.rfidInfo.heightMm} mm
+                            </span>
+                          )}
+                          {niimbotConn.rfidInfo.paperType !== undefined && (
+                            <span className="text-slate-300">
+                              ชนิด:{' '}
+                              {niimbotConn.rfidInfo.paperType === 1
+                                ? 'Gap'
+                                : niimbotConn.rfidInfo.paperType === 2
+                                ? 'Black Mark'
+                                : niimbotConn.rfidInfo.paperType === 3
+                                ? 'Continuous'
+                                : `#${niimbotConn.rfidInfo.paperType}`}
+                            </span>
+                          )}
+                          {niimbotConn.rfidInfo.remainingCount !== undefined && (
+                            <span className="text-emerald-300 font-semibold">
+                              คงเหลือ {niimbotConn.rfidInfo.remainingCount} ดวง
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">ไม่พบแท็ก RFID (ใช้ขนาดที่ตั้งเองได้ตามปกติ)</span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {niimbotConn.rfidInfo?.widthMm && niimbotConn.rfidInfo?.heightMm && (
+                        <button
+                          type="button"
+                          onClick={() => applyRfidSizeIfClear(niimbotConn.rfidInfo)}
+                          className="px-2 py-0.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/30 font-bold transition"
+                        >
+                          ใช้ขนาดม้วนนี้
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleReadNiimbotRfid}
+                        disabled={isReadingRfid || isDirectPrinting}
+                        className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 disabled:opacity-50 text-slate-200 font-bold transition"
+                      >
+                        {isReadingRfid ? 'กำลังอ่าน...' : 'อ่าน RFID'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* 1-Click Quick Test Print Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-purple-900/60 border border-purple-500/40 text-xs">

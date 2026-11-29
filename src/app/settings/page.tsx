@@ -20,7 +20,36 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Printer,
+  Bluetooth,
+  Usb,
+  Loader2,
+  Rows2,
 } from 'lucide-react';
+import {
+  BarcodeLabelConfig,
+  DEFAULT_BARCODE_CONFIG,
+  BARCODE_SIZE_PRESETS,
+  PrinterModelProfile,
+  SplitSheetMode,
+  getSavedBarcodeConfig,
+  saveBarcodeConfig,
+  getSavedNiimbotDensity,
+  saveNiimbotDensity,
+  getSavedNiimbotDpi,
+  saveNiimbotDpi,
+} from '@/lib/barcodeGenerator';
+import {
+  connectNiimbotBluetooth,
+  connectNiimbotSerial,
+  disconnectNiimbot,
+  getNiimbotConnectionInfo,
+  onNiimbotConnectionChange,
+  readNiimbotRfid,
+  setNiimbotDpi,
+  NiimbotConnectionInfo,
+  NiimbotRfidInfo,
+} from '@/lib/niimbotDirectPrint';
 import {
   StoneShapeItem,
   StoneTypeItem,
@@ -37,8 +66,25 @@ import {
 } from '@/lib/settingsService';
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'shapes' | 'stones' | 'tester' | 'privacy'>('shapes');
+  const [activeTab, setActiveTab] = useState<'shapes' | 'stones' | 'tester' | 'privacy' | 'printer'>('shapes');
   const [hideCost, setHideCost] = useState(true);
+
+  // Printer & NIIMBOT state (shared via localStorage with BarcodePrintModal)
+  const [printerConfig, setPrinterConfig] = useState<BarcodeLabelConfig>(DEFAULT_BARCODE_CONFIG);
+  const [niimbotConn, setNiimbotConn] = useState<NiimbotConnectionInfo>({
+    connected: false,
+    deviceName: '',
+    transport: null,
+    dpi: 300,
+  });
+  const [niimbotDensity, setNiimbotDensity] = useState<number>(1);
+  const [niimbotDpiState, setNiimbotDpiState] = useState<203 | 300>(300);
+  const [isConnectingPrinter, setIsConnectingPrinter] = useState(false);
+  const [isReadingRfid, setIsReadingRfid] = useState(false);
+  const [printerStatus, setPrinterStatus] = useState<string>('');
+  const [printerError, setPrinterError] = useState<string>('');
+  const [printerWidthInput, setPrinterWidthInput] = useState<string>(String(DEFAULT_BARCODE_CONFIG.widthCm));
+  const [printerHeightInput, setPrinterHeightInput] = useState<string>(String(DEFAULT_BARCODE_CONFIG.heightCm));
 
   // Shapes state
   const [shapes, setShapes] = useState<StoneShapeItem[]>([]);
@@ -94,6 +140,20 @@ export default function SettingsPage() {
     setStones(getStoneTypes());
     setHideCost(getHideCostPreference());
 
+    const savedCfg = getSavedBarcodeConfig();
+    setPrinterConfig(savedCfg);
+    setPrinterWidthInput(String(savedCfg.widthCm));
+    setPrinterHeightInput(String(savedCfg.heightCm));
+    setNiimbotDensity(getSavedNiimbotDensity());
+    const savedDpi = getSavedNiimbotDpi();
+    setNiimbotDpiState(savedDpi);
+    setNiimbotDpi(savedDpi);
+    setNiimbotConn(getNiimbotConnectionInfo());
+
+    const unsubscribe = onNiimbotConnectionChange((info) => {
+      setNiimbotConn(info);
+    });
+
     fetchCloudSettings().then((cloud) => {
       if (cloud) {
         if (cloud.shapes && cloud.shapes.length > 0) setShapes(cloud.shapes);
@@ -101,7 +161,131 @@ export default function SettingsPage() {
         if (typeof cloud.hideCost === 'boolean') setHideCost(cloud.hideCost);
       }
     });
+
+    return () => {
+      unsubscribe();
+    };
   }, []);
+
+  // ----------------------------------------------------
+  // PRINTER & NIIMBOT HANDLERS
+  // ----------------------------------------------------
+  const updatePrinterConfig = (patch: Partial<BarcodeLabelConfig>) => {
+    setPrinterConfig((prev) => {
+      const next = { ...prev, ...patch };
+      saveBarcodeConfig(next);
+      if (patch.widthCm !== undefined) setPrinterWidthInput(String(next.widthCm));
+      if (patch.heightCm !== undefined) setPrinterHeightInput(String(next.heightCm));
+      return next;
+    });
+  };
+
+  const handleSetPrinterDensity = (lvl: number) => {
+    setNiimbotDensity(lvl);
+    saveNiimbotDensity(lvl);
+    showToast(`บันทึกความเข้มหมึก NIIMBOT ระดับ ${lvl} แล้ว`);
+  };
+
+  const handleSetPrinterDpi = (dpiVal: 203 | 300) => {
+    setNiimbotDpiState(dpiVal);
+    setNiimbotDpi(dpiVal);
+    saveNiimbotDpi(dpiVal);
+    showToast(`บันทึกความละเอียด ${dpiVal} DPI แล้ว`);
+  };
+
+  const applyRfidSizeIfClear = (rfid?: NiimbotRfidInfo | null): boolean => {
+    if (!rfid?.widthMm || !rfid?.heightMm) return false;
+    const wCm = Math.min(5.0, Math.max(1.5, Math.round((rfid.widthMm / 10) * 10) / 10));
+    const hCm = Math.min(15.0, Math.max(1.0, Math.round((rfid.heightMm / 10) * 10) / 10));
+    updatePrinterConfig({ widthCm: wCm, heightCm: hCm });
+    return true;
+  };
+
+  const handleConnectPrinterBle = async () => {
+    if (isConnectingPrinter) return;
+    setIsConnectingPrinter(true);
+    setPrinterError('');
+    setPrinterStatus('กำลังค้นหาเครื่องปริ้น NIIMBOT ผ่าน Bluetooth...');
+    try {
+      const info = await connectNiimbotBluetooth();
+      const syncedDpi = info.detectedDpi ?? niimbotDpiState;
+      setNiimbotDpiState(syncedDpi);
+      setNiimbotDpi(syncedDpi);
+      saveNiimbotDpi(syncedDpi);
+      setNiimbotConn(getNiimbotConnectionInfo());
+      const applied = applyRfidSizeIfClear(info.rfidInfo);
+      const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
+        ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
+        : '';
+      setPrinterStatus(`เชื่อมต่อสำเร็จ: ${info.deviceName} (${syncedDpi} DPI)${rfidNote}`);
+    } catch (err: unknown) {
+      setPrinterStatus('');
+      setPrinterError(err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อ Bluetooth ได้');
+    } finally {
+      setIsConnectingPrinter(false);
+    }
+  };
+
+  const handleConnectPrinterUsb = async () => {
+    if (isConnectingPrinter) return;
+    setIsConnectingPrinter(true);
+    setPrinterError('');
+    setPrinterStatus('กำลังเชื่อมต่อเครื่องปริ้น NIIMBOT ผ่านสาย USB...');
+    try {
+      const info = await connectNiimbotSerial();
+      const syncedDpi = info.detectedDpi ?? niimbotDpiState;
+      setNiimbotDpiState(syncedDpi);
+      setNiimbotDpi(syncedDpi);
+      saveNiimbotDpi(syncedDpi);
+      setNiimbotConn(getNiimbotConnectionInfo());
+      const applied = applyRfidSizeIfClear(info.rfidInfo);
+      const rfidNote = applied && info.rfidInfo?.widthMm && info.rfidInfo?.heightMm
+        ? ` • ปรับขนาดตาม RFID: ${info.rfidInfo.widthMm}×${info.rfidInfo.heightMm} mm`
+        : '';
+      setPrinterStatus(`เชื่อมต่อสาย USB สำเร็จ: ${info.deviceName} (${syncedDpi} DPI)${rfidNote}`);
+    } catch (err: unknown) {
+      setPrinterStatus('');
+      setPrinterError(err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อสาย USB ได้');
+    } finally {
+      setIsConnectingPrinter(false);
+    }
+  };
+
+  const handleDisconnectPrinter = async () => {
+    await disconnectNiimbot();
+    setNiimbotConn(getNiimbotConnectionInfo());
+    setPrinterStatus('');
+    setPrinterError('');
+  };
+
+  const handleReadPrinterRfid = async () => {
+    if (isReadingRfid || !niimbotConn.connected) return;
+    setIsReadingRfid(true);
+    setPrinterError('');
+    try {
+      const rfid = await readNiimbotRfid();
+      setNiimbotConn(getNiimbotConnectionInfo());
+      if (rfid) {
+        const applied = applyRfidSizeIfClear(rfid);
+        setPrinterStatus(
+          applied && rfid.widthMm && rfid.heightMm
+            ? `อ่าน RFID สำเร็จ: ${rfid.barcode || ''} (${rfid.widthMm}×${rfid.heightMm} mm) และปรับขนาดเริ่มต้นแล้ว`
+            : `อ่าน RFID สำเร็จ: ${rfid.barcode || rfid.uuid || 'พบแท็ก RFID'}`
+        );
+      } else {
+        setPrinterStatus('ไม่พบแท็ก RFID บนสติกเกอร์ม้วนนี้ (ใช้ขนาดที่ตั้งเองได้ตามปกติ)');
+      }
+    } finally {
+      setIsReadingRfid(false);
+    }
+  };
+
+  const handleResetPrinterDefaults = () => {
+    updatePrinterConfig(DEFAULT_BARCODE_CONFIG);
+    handleSetPrinterDensity(1);
+    handleSetPrinterDpi(300);
+    showToast('คืนค่าเริ่มต้นเครื่องพิมพ์และฉลากบาร์โค้ดแล้ว');
+  };
 
   // ----------------------------------------------------
   // SHAPES HANDLERS
@@ -529,6 +713,21 @@ export default function SettingsPage() {
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-bold shrink-0">
                 ON
               </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('printer')}
+            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 col-span-2 sm:col-span-1 ${
+              activeTab === 'printer'
+                ? 'bg-white text-purple-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Printer className="w-4 h-4 text-indigo-600 shrink-0" />
+            <span className="truncate">เครื่องพิมพ์ &amp; บาร์โค้ด</span>
+            {niimbotConn.connected && (
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="NIIMBOT เชื่อมต่ออยู่" />
             )}
           </button>
         </div>
@@ -1016,6 +1215,407 @@ export default function SettingsPage() {
                   <p className="text-[11px] text-slate-500">
                     เจ้าของร้านสามารถกดปุ่มรูปตาที่หัวหน้าจอคลังสินค้า เพื่อสลับดูราคาทุนได้ตลอดเวลา
                   </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* TAB 5: PRINTER & NIIMBOT SETTINGS                         */}
+        {/* ========================================================= */}
+        {activeTab === 'printer' && (
+          <div className="space-y-4">
+            {/* NIIMBOT Connection & RFID Card */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-purple-950 via-indigo-950 to-slate-900 text-white border border-purple-700/60 shadow-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      niimbotConn.connected
+                        ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                        : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  <div>
+                    <h3 className="text-sm font-extrabold">
+                      {niimbotConn.connected
+                        ? `เชื่อมต่อแล้ว: ${niimbotConn.deviceName} (${niimbotDpiState} DPI)`
+                        : 'การเชื่อมต่อเครื่องพิมพ์ NIIMBOT (Bluetooth / USB)'}
+                    </h3>
+                    <p className="text-[11px] text-purple-200/90">
+                      ค่าที่ตั้งในหน้านี้จะซิงก์กับหน้าต่างพิมพ์บาร์โค้ดโดยอัตโนมัติ
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {!niimbotConn.connected ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleConnectPrinterBle}
+                        disabled={isConnectingPrinter}
+                        className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow transition"
+                      >
+                        {isConnectingPrinter ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Bluetooth className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isConnectingPrinter ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Bluetooth'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConnectPrinterUsb}
+                        disabled={isConnectingPrinter}
+                        className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 border border-white/20 transition"
+                      >
+                        <Usb className="w-3.5 h-3.5" />
+                        <span>ต่อสาย USB</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectPrinter}
+                      className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 text-xs font-bold transition"
+                    >
+                      ตัดการเชื่อมต่อ
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Density & DPI Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-white/10 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-300">ความเข้มหมึก:</span>
+                    {[1, 2, 3, 4, 5].map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => handleSetPrinterDensity(lvl)}
+                        className={`w-7 h-7 rounded-lg font-bold transition ${
+                          niimbotDensity === lvl
+                            ? 'bg-amber-400 text-slate-950 shadow ring-1 ring-amber-300'
+                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-300">ความละเอียด:</span>
+                    {([203, 300] as const).map((dpiVal) => (
+                      <button
+                        key={dpiVal}
+                        type="button"
+                        onClick={() => handleSetPrinterDpi(dpiVal)}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                          niimbotDpiState === dpiVal
+                            ? 'bg-purple-500 text-white shadow ring-1 ring-purple-300'
+                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                        }`}
+                      >
+                        {dpiVal} DPI
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* RFID Info Bar */}
+              {niimbotConn.connected && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                    <span className="font-bold text-cyan-300">RFID ม้วนสติกเกอร์:</span>
+                    {niimbotConn.rfidInfo ? (
+                      <>
+                        {niimbotConn.rfidInfo.barcode && (
+                          <span className="font-mono font-bold text-white">
+                            {niimbotConn.rfidInfo.barcode}
+                          </span>
+                        )}
+                        {niimbotConn.rfidInfo.widthMm && niimbotConn.rfidInfo.heightMm && (
+                          <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold">
+                            {niimbotConn.rfidInfo.widthMm}×{niimbotConn.rfidInfo.heightMm} mm
+                          </span>
+                        )}
+                        {niimbotConn.rfidInfo.remainingCount !== undefined && (
+                          <span className="text-emerald-300 font-semibold">
+                            คงเหลือ {niimbotConn.rfidInfo.remainingCount} ดวง
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-slate-400">ไม่พบแท็ก RFID (ใช้ค่าขนาดด้านล่างเป็นหลัก)</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {niimbotConn.rfidInfo?.widthMm && niimbotConn.rfidInfo?.heightMm && (
+                      <button
+                        type="button"
+                        onClick={() => applyRfidSizeIfClear(niimbotConn.rfidInfo)}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/30 text-[11px] font-bold transition"
+                      >
+                        ใช้ขนาดม้วนนี้
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleReadPrinterRfid}
+                      disabled={isReadingRfid}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-slate-200 text-[11px] font-bold transition"
+                    >
+                      {isReadingRfid ? 'กำลังอ่าน...' : 'อ่าน RFID'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {printerStatus && (
+                <div className="px-3 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-semibold">
+                  {printerStatus}
+                </div>
+              )}
+              {printerError && (
+                <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-semibold">
+                  {printerError}
+                </div>
+              )}
+            </div>
+
+            {/* Default Label Config (Fallback when not using RFID or disconnected) */}
+            <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    ค่าเริ่มต้นขนาดฉลาก &amp; รูปแบบบาร์โค้ด
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ใช้เป็นค่าหลักและค่าสำรองเมื่อไม่ได้เชื่อมต่อเครื่องพิมพ์หรือใช้ม้วนสติกเกอร์ที่ไม่มี RFID
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetPrinterDefaults}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>คืนค่าเริ่มต้น</span>
+                </button>
+              </div>
+
+              {/* Printer Profile */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-700 block">โปรไฟล์เครื่องพิมพ์เริ่มต้น</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      { id: 'niimbot_b21_pro', title: 'NIIMBOT B21 / B2 Pro', desc: 'พิมพ์ตรง Bluetooth / USB (หน้ากว้างสูงสุด 4.8–5 cm)' },
+                      { id: 'easyprint_es9920ew', title: 'EasyPrint ES-9920EW', desc: 'พิมพ์ผ่านเบราว์เซอร์ (รองรับหลายตอน/กว้างถึง 10.8 cm)' },
+                      { id: 'a4_sheet', title: 'กระดาษ A4 ปกติ', desc: 'จัดเรียงหลายดวงบนหน้ากระดาษ A4' },
+                    ] as { id: PrinterModelProfile; title: string; desc: string }[]
+                  ).map((prof) => {
+                    const active = printerConfig.printerProfile === prof.id;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() =>
+                          updatePrinterConfig({
+                            printerProfile: prof.id,
+                            paperMode: prof.id === 'a4_sheet' ? 'a4' : 'roll',
+                            columnsPerRow: prof.id === 'easyprint_es9920ew' ? printerConfig.columnsPerRow : 1,
+                          })
+                        }
+                        className={`p-3 rounded-xl border text-left transition ${
+                          active
+                            ? 'bg-purple-50 border-purple-500 ring-1 ring-purple-500'
+                            : 'bg-slate-50 border-slate-200 hover:border-purple-300'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-slate-900">{prof.title}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{prof.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Quick Presets */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-700 block">ขนาดมาตรฐานที่ใช้บ่อย</label>
+                <div className="flex flex-wrap gap-2">
+                  {BARCODE_SIZE_PRESETS.filter(
+                    (p) =>
+                      printerConfig.printerProfile === 'a4_sheet'
+                        ? (p.columnsPerRow || 1) === 1
+                        : p.printer === printerConfig.printerProfile || p.printer === 'both'
+                  ).map((preset) => {
+                    const presetSplit = Boolean(preset.splitSheet);
+                    const active =
+                      Math.abs(printerConfig.widthCm - preset.widthCm) < 0.01 &&
+                      Math.abs(printerConfig.heightCm - preset.heightCm) < 0.01 &&
+                      Boolean(printerConfig.splitSheet) === presetSplit;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          updatePrinterConfig({
+                            widthCm: preset.widthCm,
+                            heightCm: preset.heightCm,
+                            splitSheet: presetSplit,
+                            columnsPerRow: preset.columnsPerRow || 1,
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition ${
+                          active
+                            ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Dimensions + Split Sheet + Offset */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="text-xs font-bold text-slate-700 block mb-1">ความกว้าง (cm)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.5"
+                    max="12"
+                    value={printerWidthInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPrinterWidthInput(raw);
+                      const val = parseFloat(raw);
+                      if (Number.isFinite(val) && val >= 1.5 && val <= 12) {
+                        updatePrinterConfig({ widthCm: Math.round(val * 10) / 10 });
+                      }
+                    }}
+                    onBlur={() => {
+                      const val = parseFloat(printerWidthInput);
+                      const clamped = Number.isFinite(val)
+                        ? Math.min(12, Math.max(1.5, Math.round(val * 10) / 10))
+                        : printerConfig.widthCm;
+                      updatePrinterConfig({ widthCm: clamped });
+                      setPrinterWidthInput(String(clamped));
+                    }}
+                    className="w-full px-3 py-1.5 text-sm font-mono font-bold bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="text-xs font-bold text-slate-700 block mb-1">ความสูงทั้งแผ่น (cm)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.0"
+                    max="15"
+                    value={printerHeightInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPrinterHeightInput(raw);
+                      const val = parseFloat(raw);
+                      if (Number.isFinite(val) && val >= 1.0 && val <= 15) {
+                        updatePrinterConfig({ heightCm: Math.round(val * 10) / 10 });
+                      }
+                    }}
+                    onBlur={() => {
+                      const val = parseFloat(printerHeightInput);
+                      const clamped = Number.isFinite(val)
+                        ? Math.min(15, Math.max(1.0, Math.round(val * 10) / 10))
+                        : printerConfig.heightCm;
+                      updatePrinterConfig({ heightCm: clamped });
+                      setPrinterHeightInput(String(clamped));
+                    }}
+                    className="w-full px-3 py-1.5 text-sm font-mono font-bold bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="text-xs font-bold text-slate-700 block mb-1">ขยับซ้าย-ขวา (Offset X mm)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="-5"
+                    max="5"
+                    value={printerConfig.offsetXMm}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        updatePrinterConfig({ offsetXMm: Math.min(5, Math.max(-5, val)) });
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 text-sm font-mono font-bold bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <label className="text-xs font-bold text-slate-700 block mb-1">ขยับบน-ล่าง (Offset Y mm)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="-5"
+                    max="5"
+                    value={printerConfig.offsetYMm}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) {
+                        updatePrinterConfig({ offsetYMm: Math.min(5, Math.max(-5, val)) });
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 text-sm font-mono font-bold bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+              </div>
+
+              {/* Split Sheet Toggle */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Rows2 className={`w-4 h-4 ${printerConfig.splitSheet ? 'text-emerald-600' : 'text-slate-400'}`} />
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">โหมด 1 แผ่นแบ่ง 2 ดวง (บน / ล่าง)</div>
+                    <div className="text-[11px] text-slate-500">
+                      เหมาะสำหรับสติกเกอร์ 4×3 cm ที่ผ่าครึ่งเป็นดวงละ 4×1.5 cm
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {printerConfig.splitSheet && (
+                    <select
+                      value={printerConfig.splitMode}
+                      onChange={(e) => updatePrinterConfig({ splitMode: e.target.value as SplitSheetMode })}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700"
+                    >
+                      <option value="both">2 รหัส/แผ่น (บน+ล่าง)</option>
+                      <option value="top">1 รหัส (เฉพาะด้านบน)</option>
+                      <option value="bottom">1 รหัส (เฉพาะด้านล่าง)</option>
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => updatePrinterConfig({ splitSheet: !printerConfig.splitSheet })}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      printerConfig.splitSheet
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    }`}
+                  >
+                    {printerConfig.splitSheet ? 'เปิดอยู่ (ON)' : 'ปิดอยู่ (OFF)'}
+                  </button>
                 </div>
               </div>
             </div>

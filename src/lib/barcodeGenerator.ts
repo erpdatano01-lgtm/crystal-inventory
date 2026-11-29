@@ -353,3 +353,44 @@ export function saveBarcodeConfig(config: BarcodeLabelConfig): void {
     console.warn('Failed to save barcode config:', e);
   }
 }
+
+const LS_NIIMBOT_DENSITY_KEY = 'vivida_niimbot_density';
+const LS_NIIMBOT_DPI_KEY = 'vivida_niimbot_dpi';
+
+export function getSavedNiimbotDensity(): number {
+  if (typeof window === 'undefined') return 1;
+  try {
+    const saved = localStorage.getItem(LS_NIIMBOT_DENSITY_KEY);
+    if (saved) {
+      const val = Number(saved);
+      if (Number.isInteger(val) && val >= 1 && val <= 5) return val;
+    }
+  } catch {}
+  return 1;
+}
+
+export function saveNiimbotDensity(density: number): void {
+  if (typeof window === 'undefined') return;
+  const clamped = Math.min(5, Math.max(1, Math.round(density)));
+  try {
+    localStorage.setItem(LS_NIIMBOT_DENSITY_KEY, String(clamped));
+  } catch {}
+}
+
+export function getSavedNiimbotDpi(): 203 | 300 {
+  if (typeof window === 'undefined') return 300;
+  try {
+    const saved = localStorage.getItem(LS_NIIMBOT_DPI_KEY);
+    if (saved === '203' || saved === '300') {
+      return Number(saved) as 203 | 300;
+    }
+  } catch {}
+  return 300;
+}
+
+export function saveNiimbotDpi(dpi: 203 | 300): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LS_NIIMBOT_DPI_KEY, String(dpi));
+  } catch {}
+}

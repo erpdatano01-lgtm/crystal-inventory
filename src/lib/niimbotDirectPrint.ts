@@ -33,6 +33,19 @@ const NIIMBOT_WRITE_CHARACTERISTICS = [
 
 export type NiimbotTransportType = 'bluetooth' | 'serial';
 
+export interface NiimbotRfidInfo {
+    uuid?: string;
+    barcode?: string;
+    serial?: string;
+    totalCount?: number;
+    usedCount?: number;
+    remainingCount?: number;
+    paperType?: number; // 1 = Gap, 2 = BlackMark, 3 = Continuous, 4 = Transparent
+    widthMm?: number;
+    heightMm?: number;
+    rawHex?: string;
+}
+
 export interface NiimbotConnectionInfo {
     connected: boolean;
     deviceName: string;
@@ -41,6 +54,7 @@ export interface NiimbotConnectionInfo {
     detectedDpi?: 203 | 300;
     modelId?: number;
     protocolVersion?: number;
+    rfidInfo?: NiimbotRfidInfo | null;
 }
 
 export interface NiimbotPrintQueueItem {
@@ -79,6 +93,7 @@ let detectedProtocolVersion: number | undefined = undefined;
 let detectedModelId: number | undefined = undefined;
 let detectedDpi: 203 | 300 | undefined = undefined;
 let detectedPrintheadDots: number | undefined = undefined;
+let detectedRfidInfo: NiimbotRfidInfo | null = null;
 
 type ConnectionChangeListener = (info: NiimbotConnectionInfo) => void;
 let connectionListeners: ConnectionChangeListener[] = [];
@@ -106,6 +121,7 @@ function resetDetectedHardwareState() {
     detectedModelId = undefined;
     detectedDpi = undefined;
     detectedPrintheadDots = undefined;
+    detectedRfidInfo = null;
 }
 
 function formatNiimbotConnectionError(err: any, transport: NiimbotTransportType): Error {
@@ -337,6 +353,7 @@ export function getNiimbotConnectionInfo(): NiimbotConnectionInfo {
         detectedDpi: isBleAlive || isSerialAlive ? detectedDpi : undefined,
         modelId: isBleAlive || isSerialAlive ? detectedModelId : undefined,
         protocolVersion: isBleAlive || isSerialAlive ? detectedProtocolVersion : undefined,
+        rfidInfo: isBleAlive || isSerialAlive ? detectedRfidInfo : null,
     };
 }
 
@@ -558,9 +575,139 @@ export async function connectNiimbotBluetooth(): Promise<NiimbotConnectionInfo> 
     }
 }
 
+function decodeAsciiSlice(bytes: Uint8Array, start: number, len: number): string {
+    if (len <= 0 || start < 0 || start + len > bytes.length) return '';
+    let out = '';
+    for (let i = 0; i < len; i++) {
+        const ch = bytes[start + i];
+        if (ch >= 32 && ch <= 126) {
+            out += String.fromCharCode(ch);
+        }
+    }
+    return out.trim();
+}
+
+function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
+    // Empty or single-byte 0x00 indicates no RFID tag detected
+    if (!data || data.length < 10 || (data.length === 1 && data[0] === 0)) {
+        return null;
+    }
+
+    const rawHex = Array.from(data)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+
+    const uuid = Array.from(data.slice(0, 8))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+
+    let offset = 8;
+    const barcodeLen = data[offset++];
+    if (barcodeLen > 64 || offset + barcodeLen > data.length) {
+        return { uuid, rawHex };
+    }
+    const barcode = decodeAsciiSlice(data, offset, barcodeLen);
+    offset += barcodeLen;
+
+    let serial: string | undefined;
+    if (offset < data.length) {
+        const serialLen = data[offset++];
+        if (serialLen <= 64 && offset + serialLen <= data.length) {
+            const parsedSerial = decodeAsciiSlice(data, offset, serialLen);
+            if (parsedSerial) serial = parsedSerial;
+            offset += serialLen;
+        } else {
+            offset = data.length;
+        }
+    }
+
+    let totalCount: number | undefined;
+    let usedCount: number | undefined;
+    let remainingCount: number | undefined;
+    let paperType: number | undefined;
+
+    if (offset + 2 <= data.length) {
+        totalCount = (data[offset] << 8) | data[offset + 1];
+        offset += 2;
+    }
+    if (offset + 2 <= data.length) {
+        usedCount = (data[offset] << 8) | data[offset + 1];
+        offset += 2;
+    }
+    if (totalCount !== undefined && usedCount !== undefined) {
+        remainingCount = Math.max(0, totalCount - usedCount);
+    }
+    if (offset < data.length) {
+        paperType = data[offset];
+    }
+
+    // Extract label dimensions (mm) from barcode/serial if encoded like "T40*30-230" or "50x30"
+    let widthMm: number | undefined;
+    let heightMm: number | undefined;
+    const dimSource = `${barcode} ${serial || ''}`;
+    const dimMatch = dimSource.match(/(\d{2,3})\s*[*xX×]\s*(\d{2,3})/);
+    if (dimMatch) {
+        const w = Number(dimMatch[1]);
+        const h = Number(dimMatch[2]);
+        if (w >= 10 && w <= 120 && h >= 10 && h <= 150) {
+            widthMm = w;
+            heightMm = h;
+        }
+    }
+
+    return {
+        uuid,
+        barcode: barcode || undefined,
+        serial,
+        totalCount,
+        usedCount,
+        remainingCount,
+        paperType,
+        widthMm,
+        heightMm,
+        rawHex,
+    };
+}
+
+/**
+ * Query NIIMBOT RFID roll info (0x1A [0x01] -> 0x1B).
+ * Never throws; returns null if unsupported, timed out, or no RFID tag is present.
+ */
+export async function readNiimbotRfid(options?: { silent?: boolean }): Promise<NiimbotRfidInfo | null> {
+    if (!getNiimbotConnectionInfo().connected) {
+        return null;
+    }
+    try {
+        const rfidPkt = await sendCommandWaitAck(0x1a, [0x01], [0x1b, 0xdb], 450);
+        if (!rfidPkt || rfidPkt.cmd === 0xdb) {
+            detectedRfidInfo = null;
+            if (!options?.silent) notifyConnectionListeners();
+            return null;
+        }
+        const parsed = parseNiimbotRfidPacket(rfidPkt.data);
+        detectedRfidInfo = parsed;
+        logTrace(
+            parsed
+                ? `RFID: barcode=${parsed.barcode || '-'} size=${parsed.widthMm || '?'}x${parsed.heightMm || '?'}mm rem=${parsed.remainingCount ?? '?'}`
+                : 'RFID: none/empty'
+        );
+        if (!options?.silent) notifyConnectionListeners();
+        return parsed;
+    } catch {
+        detectedRfidInfo = null;
+        if (!options?.silent) notifyConnectionListeners();
+        return null;
+    }
+}
+
+export function getLastNiimbotRfidInfo(): NiimbotRfidInfo | null {
+    return detectedRfidInfo;
+}
+
 /**
  * Handshake sequence from cPrinterControl::connectBluetoothPrinter & cPrinterV6:
- * Queries protocol version, model ID, and printhead geometry.
+ * Queries protocol version, model ID, printhead geometry, and optional RFID roll info.
  */
 async function performNiimbotHandshake(): Promise<void> {
     resetDetectedHardwareState();
@@ -624,6 +771,10 @@ async function performNiimbotHandshake(): Promise<void> {
     } catch {
         // ignore
     }
+
+    // 5. Optional RFID sticker roll query (0x1A [0x01] -> 0x1B)
+    // Silently falls back to null if roll has no RFID tag or printer times out
+    await readNiimbotRfid({ silent: true });
 }
 
 /**
