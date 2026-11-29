@@ -19,6 +19,7 @@ import {
   getSavedNiimbotDpi,
   saveNiimbotDpi,
   getNiimbotRollMemoryKey,
+  getRememberedNiimbotRollConfig,
   hasConfiguredNiimbotRoll,
   markNiimbotRollConfigured,
 } from '@/lib/barcodeGenerator';
@@ -339,6 +340,12 @@ export default function BarcodePrintModal({
         : undefined;
 
     if (!rfid?.widthMm || !rfid?.heightMm) {
+      const rollKey = getNiimbotRollMemoryKey(rfid);
+      const remembered = getRememberedNiimbotRollConfig(rollKey);
+      if (remembered) {
+        updateConfig(remembered);
+        return true;
+      }
       if (validPaperType !== undefined) {
         updateConfig({ paperType: validPaperType });
       }
@@ -350,6 +357,7 @@ export default function BarcodePrintModal({
       widthCm: wCm,
       heightCm: hCm,
       ...(validPaperType !== undefined ? { paperType: validPaperType } : {}),
+      ...(rfid.paperBackground ? { paperBackground: rfid.paperBackground } : {}),
     });
     return true;
   };
@@ -1589,6 +1597,11 @@ export default function BarcodePrintModal({
                               ไม่พบขนาดใน RFID — กำลังใช้ขนาดที่ตั้งเอง ({config.widthCm}×{config.heightCm} ซม.)
                             </span>
                           )}
+                          {niimbotConn.rfidInfo.description && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-100 font-semibold">
+                              {niimbotConn.rfidInfo.description}
+                            </span>
+                          )}
                           {niimbotConn.rfidInfo.paperType !== undefined && (
                             <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 font-semibold">
                               กระดาษ RFID: {formatPaperTypeLabel(niimbotConn.rfidInfo.paperType)}
@@ -2549,7 +2562,7 @@ export default function BarcodePrintModal({
         }}
         onConfirm={(patch) => {
           updateConfig(patch);
-          markNiimbotRollConfigured(pendingRollKey);
+          markNiimbotRollConfigured(pendingRollKey, patch);
           setShowPaperSetupModal(false);
           setDirectPrintStatus(
             `บันทึกขนาดม้วน ${patch.widthCm}×${patch.heightCm} ซม. (${patch.paperBackground === 'transparent' ? 'พื้นหลังใส' : 'พื้นหลังขาว'}) แล้ว`

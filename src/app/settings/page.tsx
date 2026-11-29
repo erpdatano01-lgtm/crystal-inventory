@@ -40,6 +40,7 @@ import {
   getSavedNiimbotDpi,
   saveNiimbotDpi,
   getNiimbotRollMemoryKey,
+  getRememberedNiimbotRollConfig,
   hasConfiguredNiimbotRoll,
   markNiimbotRollConfigured,
 } from '@/lib/barcodeGenerator';
@@ -221,6 +222,12 @@ export default function SettingsPage() {
         : undefined;
 
     if (!rfid?.widthMm || !rfid?.heightMm) {
+      const rollKey = getNiimbotRollMemoryKey(rfid);
+      const remembered = getRememberedNiimbotRollConfig(rollKey);
+      if (remembered) {
+        updatePrinterConfig(remembered);
+        return true;
+      }
       if (validPaperType !== undefined) {
         updatePrinterConfig({ paperType: validPaperType });
       }
@@ -232,6 +239,7 @@ export default function SettingsPage() {
       widthCm: wCm,
       heightCm: hCm,
       ...(validPaperType !== undefined ? { paperType: validPaperType } : {}),
+      ...(rfid.paperBackground ? { paperBackground: rfid.paperBackground } : {}),
     });
     return true;
   };
@@ -1410,6 +1418,11 @@ export default function SettingsPage() {
                             ไม่พบขนาดใน RFID — กำลังใช้ขนาดที่ตั้งเอง ({printerConfig.widthCm}×{printerConfig.heightCm} ซม.)
                           </span>
                         )}
+                        {niimbotConn.rfidInfo.description && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-500/25 text-indigo-100 font-semibold">
+                            {niimbotConn.rfidInfo.description}
+                          </span>
+                        )}
                         {niimbotConn.rfidInfo.paperType !== undefined && (
                           <span className="px-2 py-0.5 rounded bg-white/10 text-slate-200 font-semibold">
                             กระดาษ RFID: {formatPaperTypeLabel(niimbotConn.rfidInfo.paperType)}
@@ -2128,7 +2141,7 @@ export default function SettingsPage() {
         }}
         onConfirm={(patch) => {
           updatePrinterConfig(patch);
-          markNiimbotRollConfigured(pendingRollKey);
+          markNiimbotRollConfigured(pendingRollKey, patch);
           setShowPaperSetupModal(false);
           showToast(
             `บันทึกขนาด ${patch.widthCm}×${patch.heightCm} ซม. (${patch.paperBackground === 'transparent' ? 'พื้นหลังใส' : 'พื้นหลังขาว'}) แล้ว`

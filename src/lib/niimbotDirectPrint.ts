@@ -41,8 +41,11 @@ export interface NiimbotRfidInfo {
     usedCount?: number;
     remainingCount?: number;
     paperType?: number; // 1 = Gap, 2 = BlackMark, 3 = Continuous, 4 = Transparent
+    paperBackground?: 'white' | 'transparent';
     widthMm?: number;
     heightMm?: number;
+    description?: string;
+    source?: 'regex' | 'lookup' | 'cloud' | 'memory';
     rawHex?: string;
 }
 
@@ -587,23 +590,39 @@ function decodeAsciiSlice(bytes: Uint8Array, start: number, len: number): string
     return out.trim();
 }
 
-// Common NIIMBOT roll template codes that may not contain explicit WxH delimiters
+// Common NIIMBOT roll template codes & known SKU mappings
 const NIIMBOT_ROLL_LOOKUP: Array<{
     pattern: RegExp;
     widthMm: number;
     heightMm: number;
     paperType?: 1 | 2 | 3;
+    paperBackground?: 'white' | 'transparent';
+    description?: string;
 }> = [
-    { pattern: /(?:B21|B2|B1)[-_]?5030/i, widthMm: 50, heightMm: 30, paperType: 1 },
-    { pattern: /(?:B21|B2|B1)[-_]?4030/i, widthMm: 40, heightMm: 30, paperType: 1 },
-    { pattern: /(?:B21|B2|B1)[-_]?4020/i, widthMm: 40, heightMm: 20, paperType: 1 },
-    { pattern: /(?:B21|B2|B1)[-_]?3020/i, widthMm: 30, heightMm: 20, paperType: 1 },
-    { pattern: /(?:B21|B2|B1)[-_]?3015/i, widthMm: 30, heightMm: 15, paperType: 1 },
-    { pattern: /(?:B21|B2|B1)[-_]?5050/i, widthMm: 50, heightMm: 50, paperType: 1 },
-    { pattern: /(?:D11|D110)[-_]?1240/i, widthMm: 12, heightMm: 40, paperType: 1 },
-    { pattern: /(?:D11|D110)[-_]?1530/i, widthMm: 15, heightMm: 30, paperType: 1 },
+    {
+        pattern: /(?:^|[^0-9])10262260(?:[^0-9]|$)/,
+        widthMm: 50,
+        heightMm: 30,
+        paperType: 1,
+        paperBackground: 'white',
+        description: 'สติกเกอร์ขาวทึบ 50×30 มม. (NIIMBOT B1/B21 • Gap)',
+    },
+    { pattern: /(?:B21|B2|B1)[-_]?5030/i, widthMm: 50, heightMm: 30, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์มาตรฐาน 50×30 มม. (Gap)' },
+    { pattern: /(?:B21|B2|B1)[-_]?4030/i, widthMm: 40, heightMm: 30, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์มาตรฐาน 40×30 มม. (Gap)' },
+    { pattern: /(?:B21|B2|B1)[-_]?4020/i, widthMm: 40, heightMm: 20, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์ทรงแคบ 40×20 มม. (Gap)' },
+    { pattern: /(?:B21|B2|B1)[-_]?3020/i, widthMm: 30, heightMm: 20, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์ขนาดเล็ก 30×20 มม. (Gap)' },
+    { pattern: /(?:B21|B2|B1)[-_]?3015/i, widthMm: 30, heightMm: 15, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์จิ๋ว 30×15 มม. (Gap)' },
+    { pattern: /(?:B21|B2|B1)[-_]?5050/i, widthMm: 50, heightMm: 50, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์จัตุรัส 50×50 มม. (Gap)' },
+    { pattern: /(?:D11|D110)[-_]?1240/i, widthMm: 12, heightMm: 40, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์ซีรีส์ D 12×40 มม. (Gap)' },
+    { pattern: /(?:D11|D110)[-_]?1530/i, widthMm: 15, heightMm: 30, paperType: 1, paperBackground: 'white', description: 'สติกเกอร์ซีรีส์ D 15×30 มม. (Gap)' },
     { pattern: /(?:^|[^0-9])(5030|4030|4020|3020|3015|5050)(?:[^0-9]|$)/, widthMm: 0, heightMm: 0 },
 ];
+
+function formatNiimbotPaperDesc(w: number, h: number, pt?: number, bg?: 'white' | 'transparent'): string {
+    const ptName = pt === 2 ? 'Black Mark' : pt === 3 ? 'Continuous' : 'Gap';
+    const bgName = bg === 'transparent' ? 'พื้นหลังใส' : 'พื้นหลังขาว';
+    return `สติกเกอร์ ${w}×${h} มม. (${bgName} • ${ptName})`;
+}
 
 function resolveNiimbotPaperType(preferred?: number): 1 | 2 | 3 {
     if (preferred === 1 || preferred === 2 || preferred === 3) {
@@ -672,6 +691,9 @@ function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
     // 2. Falls back to NIIMBOT_ROLL_LOOKUP if no WxH delimiter is present
     let widthMm: number | undefined;
     let heightMm: number | undefined;
+    let paperBackground: 'white' | 'transparent' | undefined;
+    let description: string | undefined;
+    let source: NiimbotRfidInfo['source'];
     const dimSource = `${barcode} ${serial || ''}`.trim();
     const dimMatch = dimSource.match(/(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)/);
     if (dimMatch) {
@@ -684,6 +706,8 @@ function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
         if (Number.isFinite(w) && Number.isFinite(h) && w >= 10 && w <= 120 && h >= 10 && h <= 150) {
             widthMm = Math.round(w * 10) / 10;
             heightMm = Math.round(h * 10) / 10;
+            source = 'regex';
+            description = formatNiimbotPaperDesc(widthMm, heightMm, paperType, paperBackground);
         }
     } else if (dimSource) {
         for (const entry of NIIMBOT_ROLL_LOOKUP) {
@@ -695,12 +719,17 @@ function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
                     if (paperType === undefined && entry.paperType) {
                         paperType = entry.paperType;
                     }
+                    paperBackground = entry.paperBackground;
+                    description = entry.description || formatNiimbotPaperDesc(widthMm, heightMm, paperType, paperBackground);
+                    source = 'lookup';
                 } else if (m[1] && m[1].length === 4) {
                     const w = Number(m[1].slice(0, 2));
                     const h = Number(m[1].slice(2, 4));
                     if (w >= 10 && w <= 60 && h >= 10 && h <= 150) {
                         widthMm = w;
                         heightMm = h;
+                        source = 'lookup';
+                        description = formatNiimbotPaperDesc(widthMm, heightMm, paperType, paperBackground);
                     }
                 }
                 break;
@@ -716,10 +745,68 @@ function parseNiimbotRfidPacket(data: Uint8Array): NiimbotRfidInfo | null {
         usedCount,
         remainingCount,
         paperType,
+        paperBackground,
         widthMm,
         heightMm,
+        description,
+        source,
         rawHex,
     };
+}
+
+async function enrichRfidFromCloud(info: NiimbotRfidInfo): Promise<NiimbotRfidInfo> {
+    if (typeof window === 'undefined' || !info.barcode) return info;
+    // Skip cloud lookup if local regex/lookup already resolved dimensions & description
+    if (info.widthMm && info.heightMm && info.description) return info;
+
+    try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2000);
+        try {
+            const res = await fetch(`/api/niimbot/template?oneCode=${encodeURIComponent(info.barcode)}`, {
+                signal: controller.signal,
+            });
+            if (!res.ok) return info;
+            const cloud = (await res.json()) as {
+                found?: boolean;
+                widthMm?: number;
+                heightMm?: number;
+                paperType?: 1 | 2 | 3;
+                paperBackground?: 'white' | 'transparent';
+                description?: string;
+            };
+            if (!cloud?.found) return info;
+
+            let w = cloud.widthMm;
+            let h = cloud.heightMm;
+            if (w && h && w > 50 && h >= 10 && h <= 50) {
+                [w, h] = [h, w];
+            }
+
+            const mergedPaperType = info.paperType ?? cloud.paperType;
+            const mergedBg = cloud.paperBackground ?? info.paperBackground;
+            const mergedW = info.widthMm ?? w;
+            const mergedH = info.heightMm ?? h;
+            const mergedDesc =
+                cloud.description ||
+                info.description ||
+                (mergedW && mergedH ? formatNiimbotPaperDesc(mergedW, mergedH, mergedPaperType, mergedBg) : undefined);
+
+            return {
+                ...info,
+                widthMm: mergedW,
+                heightMm: mergedH,
+                paperType: mergedPaperType,
+                paperBackground: mergedBg,
+                description: mergedDesc,
+                source: mergedW && mergedH ? 'cloud' : info.source,
+            };
+        } finally {
+            clearTimeout(timer);
+        }
+    } catch {
+        return info;
+    }
 }
 
 /**
@@ -737,7 +824,8 @@ export async function readNiimbotRfid(options?: { silent?: boolean }): Promise<N
             if (!options?.silent) notifyConnectionListeners();
             return null;
         }
-        const parsed = parseNiimbotRfidPacket(rfidPkt.data);
+        const parsedRaw = parseNiimbotRfidPacket(rfidPkt.data);
+        const parsed = parsedRaw ? await enrichRfidFromCloud(parsedRaw) : null;
         detectedRfidInfo = parsed;
         logTrace(
             parsed

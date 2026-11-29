@@ -415,6 +415,10 @@ export function saveNiimbotDpi(dpi: 203 | 300): void {
 
 const LS_NIIMBOT_ROLL_MEMORY_KEY = 'vivida_niimbot_roll_memory_v1';
 
+export type RememberedNiimbotRoll = Partial<
+  Pick<BarcodeLabelConfig, 'widthCm' | 'heightCm' | 'splitSheet' | 'paperType' | 'paperBackground'>
+>;
+
 export function getNiimbotRollMemoryKey(rfid?: { uuid?: string; barcode?: string } | null): string {
   if (rfid?.uuid) return `rfid:${rfid.uuid}`;
   if (rfid?.barcode) return `barcode:${rfid.barcode}`;
@@ -433,13 +437,27 @@ export function hasConfiguredNiimbotRoll(rollKey: string): boolean {
   }
 }
 
-export function markNiimbotRollConfigured(rollKey: string): void {
+export function getRememberedNiimbotRollConfig(rollKey: string): RememberedNiimbotRoll | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LS_NIIMBOT_ROLL_MEMORY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const entry = parsed && typeof parsed === 'object' ? parsed[rollKey] : null;
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      return entry as RememberedNiimbotRoll;
+    }
+  } catch {}
+  return null;
+}
+
+export function markNiimbotRollConfigured(rollKey: string, savedPatch?: RememberedNiimbotRoll): void {
   if (typeof window === 'undefined') return;
   try {
     const raw = localStorage.getItem(LS_NIIMBOT_ROLL_MEMORY_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     const next = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    next[rollKey] = true;
+    next[rollKey] = savedPatch ? { ...savedPatch } : true;
     localStorage.setItem(LS_NIIMBOT_ROLL_MEMORY_KEY, JSON.stringify(next));
   } catch {}
 }
