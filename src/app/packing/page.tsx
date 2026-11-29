@@ -1250,9 +1250,21 @@ export default function PackingPage() {
   // Save or update tracking number on the active order at any time
   const handleSaveTrackingToOrder = async () => {
     if (!selectedOrder) return;
+    const cleanTrack = trackingNo.trim() || null;
+    if (cleanTrack) {
+      const upper = cleanTrack.toUpperCase();
+      const isInternalSku =
+        products.some((p) => p.sku.toUpperCase() === upper) ||
+        /^(GIFT|STN|PKG|INV|PROP)-/i.test(upper);
+      if (isInternalSku) {
+        alert(
+          `"${cleanTrack}" เป็นรหัสสินค้า/รหัสบิลภายในร้าน ไม่ใช่เลขพัสดุขนส่ง\nกรุณากรอกเลขพัสดุจากบริษัทขนส่ง (เช่น Flash, Kerry, ไปรษณีย์)`
+        );
+        return;
+      }
+    }
     setIsSavingTracking(true);
     try {
-      const cleanTrack = trackingNo.trim() || null;
       const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -2393,99 +2405,100 @@ ${trackStr}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredPackingRecords.map((rec) => (
-                <div
-                  key={rec.id}
-                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-purple-300 transition space-y-3 flex flex-col justify-between"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-0.5">
-                        {rec.tracking_no ? (
-                          <div className="flex items-center gap-1 text-xs font-mono font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300">
-                            <Truck className="w-3 h-3 text-emerald-600" />
-                            <span>{rec.tracking_no}</span>
-                          </div>
+              {filteredPackingRecords.map((rec) => {
+                const trackUpper = (rec.tracking_no || '').toUpperCase();
+                const isValidTracking =
+                  Boolean(rec.tracking_no) && !/^(GIFT|STN|PKG|INV|PROP)-/.test(trackUpper);
+                return (
+                  <div
+                    key={rec.id}
+                    className="p-4 rounded-2xl bg-white border border-zinc-200 hover:border-zinc-300 transition space-y-3 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-semibold text-zinc-900 bg-zinc-100 px-2.5 py-1 rounded-lg">
+                          {rec.order_no || rec.sku || 'PACK'}
+                        </span>
+                        <span className="text-[11px] text-zinc-400 shrink-0 tabular-nums">
+                          {new Date(rec.packed_at).toLocaleString('th-TH', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                        <Truck className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        {isValidTracking ? (
+                          <span className="font-medium text-emerald-700">
+                            เลขพัสดุ: {rec.tracking_no}
+                          </span>
                         ) : (
-                          <span className="text-xs font-mono font-bold text-slate-700 bg-slate-200 px-2 py-0.5 rounded-lg">
-                            {rec.order_no || rec.sku || 'PACK'}
-                          </span>
-                        )}
-                        {rec.order_no && rec.tracking_no && (
-                          <span className="text-[10px] text-purple-700 font-mono font-semibold block">
-                            บิล: {rec.order_no}
-                          </span>
+                          <span className="text-zinc-400">ยังไม่ระบุเลขพัสดุ</span>
                         )}
                       </div>
 
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        {new Date(rec.packed_at).toLocaleString('th-TH', {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                      <div className="text-xs space-y-0.5 pt-1">
+                        <p className="font-medium text-zinc-900 truncate">{rec.product_name}</p>
+                        <p className="text-zinc-500 truncate">
+                          ผู้รับ: <span className="text-zinc-700">{rec.customer_name}</span>
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="text-xs space-y-0.5 pt-1">
-                      <p className="font-bold text-slate-800 truncate">{rec.product_name}</p>
-                      <p className="text-slate-500 truncate">
-                        👤 ผู้รับ: <span className="text-slate-700 font-medium">{rec.customer_name}</span>
-                      </p>
+                    {/* Actions for this record */}
+                    <div className="flex items-center gap-2 pt-3 border-t border-zinc-100">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewVideoModalUrl(rec.video_url)}
+                        className="flex-1 py-2 rounded-xl bg-zinc-900 text-white font-medium text-xs hover:bg-zinc-800 transition flex items-center justify-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>ดูคลิป</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyIgMessage(rec)}
+                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition"
+                        title="คัดลอกข้อความทักหาลูกค้าใน IG"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(rec.video_url);
+                          showToast('📋 คัดลอกลิงก์วิดีโอแล้ว!');
+                        }}
+                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition"
+                        title="คัดลอกลิงก์วิดีโอ"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm('ยืนยันลบรายการบันทึกนี้?')) {
+                            const next = packingRecords.filter((r) => r.id !== rec.id);
+                            setPackingRecords(next);
+                            localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
+                            showToast('ลบรายการสำเร็จ');
+                          }
+                        }}
+                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        title="ลบรายการ"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-
-                  {/* Actions for this record */}
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewVideoModalUrl(rec.video_url)}
-                      className="flex-1 py-1.5 rounded-xl bg-purple-600 text-white font-bold text-xs hover:bg-purple-700 transition flex items-center justify-center gap-1 shadow-xs"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>ดูคลิป</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCopyIgMessage(rec)}
-                      className="p-2 rounded-xl bg-pink-50 border border-pink-200 text-pink-700 hover:bg-pink-100 transition"
-                      title="คัดลอกข้อความทักหาลูกค้าใน IG"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(rec.video_url);
-                        showToast('📋 คัดลอกลิงก์วิดีโอแล้ว!');
-                      }}
-                      className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-purple-50 hover:text-purple-700 transition"
-                      title="คัดลอกลิงก์วิดีโอ"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm('ยืนยันลบรายการบันทึกนี้?')) {
-                          const next = packingRecords.filter((r) => r.id !== rec.id);
-                          setPackingRecords(next);
-                          localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
-                          showToast('ลบรายการสำเร็จ');
-                        }
-                      }}
-                      className="p-2 rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                      title="ลบรายการ"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
