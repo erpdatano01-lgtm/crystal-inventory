@@ -195,6 +195,7 @@ export interface Order {
   subtotal: number;
   discount: number;
   shipping_fee: number;
+  shipping_cost?: number | null;
   total_amount: number;
   total_cost: number;
   profit: number;

@@ -84,6 +84,7 @@ export default function PackingPage() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [selectedSku, setSelectedSku] = useState<string>('');
   const [trackingNo, setTrackingNo] = useState<string>('');
+  const [shippingCostInput, setShippingCostInput] = useState<string>('');
   const [customerIg, setCustomerIg] = useState<string>('');
   const [packingNotes, setPackingNotes] = useState<string>('');
 
@@ -924,6 +925,7 @@ export default function PackingPage() {
   const openOrderBoxAndStartRecording = (order: Order) => {
     setSelectedOrder(order);
     setTrackingNo(order.tracking_no || '');
+    setShippingCostInput(order.shipping_cost ? String(order.shipping_cost) : '');
     if (order.channel === 'INSTAGRAM') setCustomerIg(order.customer_name);
 
     // Reset item check state & timestamps for this order
@@ -1265,6 +1267,7 @@ export default function PackingPage() {
     }
     setIsSavingTracking(true);
     try {
+      const shipCostNum = Math.max(0, parseFloat(shippingCostInput) || 0);
       const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1272,21 +1275,41 @@ export default function PackingPage() {
           id: selectedOrder.id,
           order_no: selectedOrder.order_no,
           tracking_no: cleanTrack,
+          shipping_cost: shipCostNum,
           status: cleanTrack ? 'SHIPPED' : selectedOrder.status,
         }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const updatedOrd: Order | undefined = data?.order;
         setSelectedOrder((prev) =>
-          prev ? { ...prev, tracking_no: cleanTrack, status: cleanTrack ? 'SHIPPED' : prev.status } : null
+          updatedOrd ||
+          (prev
+            ? {
+                ...prev,
+                tracking_no: cleanTrack,
+                shipping_cost: shipCostNum,
+                status: cleanTrack ? 'SHIPPED' : prev.status,
+              }
+            : null)
         );
         setOrders((prev) =>
           prev.map((o) =>
             o.id === selectedOrder.id || o.order_no === selectedOrder.order_no
-              ? { ...o, tracking_no: cleanTrack, status: cleanTrack ? 'SHIPPED' : o.status }
+              ? updatedOrd || {
+                  ...o,
+                  tracking_no: cleanTrack,
+                  shipping_cost: shipCostNum,
+                  status: cleanTrack ? 'SHIPPED' : o.status,
+                }
               : o
           )
         );
-        showToast(cleanTrack ? `🚚 บันทึกเลขพัสดุ ${cleanTrack} เข้าบิล ${selectedOrder.order_no} เรียบร้อย!` : 'ล้างเลขพัสดุเรียบร้อย');
+        showToast(
+          cleanTrack
+            ? `🚚 บันทึกเลขพัสดุ ${cleanTrack}${shipCostNum > 0 ? ` (ค่าส่ง ฿${shipCostNum})` : ''} เรียบร้อย!`
+            : 'บันทึกค่าส่ง/ล้างเลขพัสดุเรียบร้อย'
+        );
       }
     } catch (e) {
       console.error(e);
@@ -1302,6 +1325,7 @@ export default function PackingPage() {
     setSelectedOrder(null);
     setSelectedSku('');
     setTrackingNo('');
+    setShippingCostInput('');
     setCheckedItemSkus({});
     setItemVerifiedTimestamps({});
     setRecordedBlob(null);
@@ -2168,28 +2192,38 @@ ${trackStr}
                     </div>
                   )}
 
-                  {/* Flexible Tracking Number Box (Can fill now or later) */}
-                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/90 space-y-1.5">
+                  {/* Flexible Tracking Number & Shipping Cost Box (Can fill now or later) */}
+                  <div className="p-3 bg-zinc-50 rounded-2xl border border-zinc-200 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-slate-700 flex items-center gap-1">
-                        <Truck className="w-3.5 h-3.5 text-purple-600" />
-                        <span>เลขพัสดุ (Tracking No.):</span>
+                      <span className="font-semibold text-zinc-800 flex items-center gap-1.5">
+                        <Truck className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>เลขพัสดุ &amp; ค่าส่งจริง</span>
                       </span>
-                      <span className="text-[10px] text-slate-400">ใส่ตอนนี้ หรือใส่ทีหลังได้</span>
+                      <span className="text-[10px] text-zinc-400">ใส่ตอนนี้หรือทีหลังได้</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         value={trackingNo}
                         onChange={(e) => setTrackingNo(e.target.value)}
-                        placeholder="สแกน/พิมพ์เลขพัสดุขนส่ง (ไม่บังคับ)"
-                        className="flex-1 px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-purple-500"
+                        placeholder="เลขพัสดุ..."
+                        className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={shippingCostInput}
+                        onChange={(e) => setShippingCostInput(e.target.value)}
+                        placeholder="ค่าส่ง ฿"
+                        title="ค่าส่งจริงที่จ่ายขนส่ง (นำไปหักกำไรอัตโนมัติ)"
+                        className="w-20 px-2.5 py-1.5 text-xs font-medium bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900 tabular-nums"
                       />
                       <button
                         type="button"
                         onClick={handleSaveTrackingToOrder}
                         disabled={isSavingTracking}
-                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs shrink-0 transition disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs shrink-0 transition disabled:opacity-50"
                       >
                         {isSavingTracking ? '...' : 'บันทึก'}
                       </button>

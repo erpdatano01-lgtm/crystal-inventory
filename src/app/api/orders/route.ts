@@ -204,6 +204,7 @@ export async function PATCH(request: NextRequest) {
       is_open_box,
       free_shipping_threshold,
       shipping_fee,
+      shipping_cost,
       discount,
       channel,
       payment_method,
@@ -232,6 +233,7 @@ export async function PATCH(request: NextRequest) {
     if (is_open_box !== undefined) updatePayload.is_open_box = is_open_box;
     if (free_shipping_threshold !== undefined) updatePayload.free_shipping_threshold = free_shipping_threshold;
     if (shipping_fee !== undefined) updatePayload.shipping_fee = shipping_fee;
+    if (shipping_cost !== undefined) updatePayload.shipping_cost = Number(shipping_cost) || 0;
     if (discount !== undefined) updatePayload.discount = discount;
     if (channel !== undefined) updatePayload.channel = channel;
     if (payment_method !== undefined) updatePayload.payment_method = payment_method;
@@ -339,10 +341,15 @@ export async function PATCH(request: NextRequest) {
             (s: number, it: any) => s + (Number(it.unit_price) || 0) * (Number(it.qty) || 1),
             0
           );
-          const nextTotalCost = combinedItems.reduce(
+          const nextShippingCost =
+            updatePayload.shipping_cost !== undefined
+              ? Number(updatePayload.shipping_cost) || 0
+              : Number(baseOrder.shipping_cost || 0);
+          const nextItemsCost = combinedItems.reduce(
             (s: number, it: any) => s + (Number(it.cost_price) || 0) * (Number(it.qty) || 1),
             0
           );
+          const nextTotalCost = nextItemsCost + nextShippingCost;
           const nextTotalAmount = Math.max(0, nextSubtotal - nextDiscount + nextShipping);
           const nextProfit = nextTotalAmount - nextTotalCost;
 

@@ -65,6 +65,7 @@ export default function OrdersPage() {
   const [selectedSlipUrl, setSelectedSlipUrl] = useState<string | null>(null);
   const [editingTrackingOrder, setEditingTrackingOrder] = useState<Order | null>(null);
   const [trackingInputVal, setTrackingInputVal] = useState('');
+  const [shippingCostInputVal, setShippingCostInputVal] = useState('');
   const [isUpdatingTracking, setIsUpdatingTracking] = useState(false);
   const [damagedLoss, setDamagedLoss] = useState<number>(0);
   const [damagedCount, setDamagedCount] = useState<number>(0);
@@ -119,7 +120,8 @@ export default function OrdersPage() {
   const [showBatchTrackingModal, setShowBatchTrackingModal] = useState(false);
   const [batchOrderInput, setBatchOrderInput] = useState('');
   const [batchTrackInput, setBatchTrackInput] = useState('');
-  const [batchLogs, setBatchLogs] = useState<Array<{ orderNo: string; customer: string; trackingNo: string }>>([]);
+  const [batchShippingCostInput, setBatchShippingCostInput] = useState('');
+  const [batchLogs, setBatchLogs] = useState<Array<{ orderNo: string; customer: string; trackingNo: string; shippingCost: number }>>([]);
   const [isSavingBatchTrack, setIsSavingBatchTrack] = useState(false);
 
   // Load data
@@ -569,6 +571,7 @@ export default function OrdersPage() {
           is_open_box: false,
           slip_url: null,
           tracking_no: null,
+          shipping_cost: 0,
           payment_method: 'รอชำระเงิน',
           payment_logs: [],
         }),
@@ -659,13 +662,14 @@ export default function OrdersPage() {
     }
   };
 
-  // Update Tracking No (Flexible post-billing / post-packing tracking update)
+  // Update Tracking No & Actual Shipping Cost together
   const handleSaveTrackingNo = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!editingTrackingOrder) return;
     setIsUpdatingTracking(true);
     try {
       const cleanTrack = trackingInputVal.trim() || null;
+      const shipCostNum = Math.max(0, parseFloat(shippingCostInputVal) || 0);
       const nextStatus: OrderStatus = cleanTrack ? 'SHIPPED' : editingTrackingOrder.status;
 
       const res = await fetch('/api/orders', {
@@ -675,20 +679,24 @@ export default function OrdersPage() {
           id: editingTrackingOrder.id,
           order_no: editingTrackingOrder.order_no,
           tracking_no: cleanTrack,
+          shipping_cost: shipCostNum,
           status: nextStatus,
         }),
       });
 
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const updatedOrd: Order | undefined = data?.order;
         setOrders((prev) =>
           prev.map((o) =>
             o.id === editingTrackingOrder.id || o.order_no === editingTrackingOrder.order_no
-              ? { ...o, tracking_no: cleanTrack, status: nextStatus }
+              ? updatedOrd || { ...o, tracking_no: cleanTrack, shipping_cost: shipCostNum, status: nextStatus }
               : o
           )
         );
         setEditingTrackingOrder(null);
         setTrackingInputVal('');
+        setShippingCostInputVal('');
       } else {
         alert('ไม่สามารถอัปเดตเลขพัสดุได้');
       }
@@ -758,6 +766,7 @@ export default function OrdersPage() {
 
     setIsSavingBatchTrack(true);
     try {
+      const shipCostNum = Math.max(0, parseFloat(batchShippingCostInput) || 0);
       const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -765,24 +774,29 @@ export default function OrdersPage() {
           id: matched.id,
           order_no: matched.order_no,
           tracking_no: rawTrack,
+          shipping_cost: shipCostNum,
           status: 'SHIPPED',
         }),
       });
       if (!res.ok) throw new Error('Update failed');
 
+      const data = await res.json().catch(() => ({}));
+      const updatedOrd: Order | undefined = data?.order;
+
       setOrders((prev) =>
         prev.map((o) =>
           o.id === matched.id || o.order_no === matched.order_no
-            ? { ...o, tracking_no: rawTrack, status: 'SHIPPED' }
+            ? updatedOrd || { ...o, tracking_no: rawTrack, shipping_cost: shipCostNum, status: 'SHIPPED' }
             : o
         )
       );
       setBatchLogs((prev) => [
-        { orderNo: matched.order_no, customer: matched.customer_name, trackingNo: rawTrack },
+        { orderNo: matched.order_no, customer: matched.customer_name, trackingNo: rawTrack, shippingCost: shipCostNum },
         ...prev,
       ]);
       setBatchOrderInput('');
       setBatchTrackInput('');
+      setBatchShippingCostInput('');
     } catch {
       alert('ไม่สามารถบันทึกเลขพัสดุได้');
     } finally {
@@ -831,6 +845,7 @@ export default function OrdersPage() {
                 setBatchLogs([]);
                 setBatchOrderInput('');
                 setBatchTrackInput('');
+                setBatchShippingCostInput('');
                 setShowBatchTrackingModal(true);
               }}
               className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200 font-medium text-xs transition"
@@ -1239,12 +1254,20 @@ export default function OrdersPage() {
                                 onClick={() => {
                                   setEditingTrackingOrder(ord);
                                   setTrackingInputVal(ord.tracking_no || '');
+                                  setShippingCostInputVal(
+                                    ord.shipping_cost ? String(ord.shipping_cost) : ''
+                                  );
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-mono text-[10px] font-bold transition"
-                                title="คลิกเพื่อแก้ไขเลขพัสดุ"
+                                title="คลิกเพื่อแก้ไขเลขพัสดุและค่าส่งจริง"
                               >
                                 <Truck className="w-3 h-3 text-blue-600" />
                                 <span>{ord.tracking_no}</span>
+                                {Number(ord.shipping_cost) > 0 && (
+                                  <span className="text-zinc-500 font-sans font-medium">
+                                    · ค่าส่ง ฿{Number(ord.shipping_cost).toLocaleString()}
+                                  </span>
+                                )}
                               </button>
                             ) : (
                               <button
@@ -1252,12 +1275,15 @@ export default function OrdersPage() {
                                 onClick={() => {
                                   setEditingTrackingOrder(ord);
                                   setTrackingInputVal('');
+                                  setShippingCostInputVal(
+                                    ord.shipping_cost ? String(ord.shipping_cost) : ''
+                                  );
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-purple-50 text-slate-600 hover:text-purple-700 border border-dashed border-slate-300 hover:border-purple-300 text-[10px] font-bold transition"
-                                title="ใส่หรือสแกนเลขพัสดุทีหลังได้"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-zinc-200 text-slate-600 border border-dashed border-slate-300 text-[10px] font-bold transition"
+                                title="ใส่เลขพัสดุและค่าส่งจริง"
                               >
                                 <Truck className="w-3 h-3" />
-                                <span>+ ใส่เลขพัสดุ</span>
+                                <span>+ ใส่เลขพัสดุ &amp; ค่าส่ง</span>
                               </button>
                             )}
 
@@ -1932,50 +1958,73 @@ export default function OrdersPage() {
           }}
         />
 
-        {/* Flexible Tracking No. Update Modal */}
+        {/* Flexible Tracking No. + Shipping Cost Update Modal */}
         {editingTrackingOrder && (
           <div
             onClick={() => setEditingTrackingOrder(null)}
-            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+            className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4"
           >
             <form
               onClick={(e) => e.stopPropagation()}
               onSubmit={handleSaveTrackingNo}
-              className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-200 space-y-4"
+              className="bg-white rounded-2xl p-6 max-w-md w-full border border-zinc-200 space-y-4"
             >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
                 <div>
-                  <h4 className="font-black text-slate-900 text-base flex items-center gap-2">
-                    <Truck className="w-5 h-5 text-purple-600" />
-                    <span>อัปเดตเลขพัสดุจัดส่ง (Tracking No.)</span>
+                  <h4 className="font-semibold text-zinc-900 text-base flex items-center gap-2">
+                    <Truck className="w-4 h-4 text-zinc-600" />
+                    <span>เลขพัสดุ &amp; ค่าส่งจริง</span>
                   </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    บิล: <strong className="font-mono text-purple-700">{editingTrackingOrder.order_no}</strong> • {editingTrackingOrder.customer_name}
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    บิล: <strong className="font-mono text-zinc-800">{editingTrackingOrder.order_no}</strong> · {editingTrackingOrder.customer_name}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingTrackingOrder(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100"
+                  className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg hover:bg-zinc-100"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
-                  สแกนบาร์โค้ดสลิปขนส่ง หรือพิมพ์เลขพัสดุ:
-                </label>
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="เช่น TH0123456789A, EF123456789TH..."
-                  value={trackingInputVal}
-                  onChange={(e) => setTrackingInputVal(e.target.value)}
-                  className="w-full px-4 py-3 text-sm font-mono font-bold bg-slate-50 border-2 border-purple-200 rounded-2xl focus:bg-white focus:outline-none focus:border-purple-600 transition"
-                />
-                <p className="text-[11px] text-slate-400">
-                  * เมื่อบันทึกเลขพัสดุ ระบบจะปรับสถานะบิลเป็น &quot;จัดส่งแล้ว (SHIPPED)&quot; ให้อัตโนมัติ
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-700 block">
+                    เลขพัสดุ (Tracking No.)
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    placeholder="เช่น TH0123456789A, EF123456789TH..."
+                    value={trackingInputVal}
+                    onChange={(e) => setTrackingInputVal(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm font-mono font-medium bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:outline-none focus:border-zinc-900 transition"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-zinc-700">
+                      ค่าส่งจริงที่จ่ายขนส่ง (บาท)
+                    </label>
+                    <span className="text-[11px] text-zinc-400 tabular-nums">
+                      ในบิลเก็บลูกค้า: ฿{Number(editingTrackingOrder.shipping_fee || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder="0"
+                    value={shippingCostInputVal}
+                    onChange={(e) => setShippingCostInputVal(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm font-medium bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:outline-none focus:border-zinc-900 tabular-nums transition"
+                  />
+                </div>
+
+                <p className="text-[11px] text-zinc-400">
+                  เมื่อบันทึกเลขพัสดุ สถานะจะปรับเป็น SHIPPED และหักค่าส่งจริงออกจากกำไรบิลอัตโนมัติ
                 </p>
               </div>
 
@@ -1983,16 +2032,16 @@ export default function OrdersPage() {
                 <button
                   type="button"
                   onClick={() => setEditingTrackingOrder(null)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  className="px-4 py-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-50"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={isUpdatingTracking}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-black shadow-md hover:from-purple-700 hover:to-indigo-700 transition disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition disabled:opacity-50"
                 >
-                  {isUpdatingTracking ? 'กำลังบันทึก...' : '💾 บันทึกเลขพัสดุ'}
+                  {isUpdatingTracking ? 'กำลังบันทึก...' : 'บันทึกเลขพัสดุ & ค่าส่ง'}
                 </button>
               </div>
             </form>
@@ -2392,39 +2441,58 @@ export default function OrdersPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    2. เลขพัสดุ (Tracking No.)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="ยิงบาร์โค้ดหรือพิมพ์เลขพัสดุ แล้วกด Enter..."
-                    value={batchTrackInput}
-                    onChange={(e) => setBatchTrackInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono font-bold bg-emerald-50/50 border border-emerald-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="text-xs font-medium text-zinc-700 block mb-1">
+                      2. เลขพัสดุ (Tracking No.)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="ยิงบาร์โค้ดหรือพิมพ์เลขพัสดุ..."
+                      value={batchTrackInput}
+                      onChange={(e) => setBatchTrackInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-mono font-medium bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:border-zinc-900 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-zinc-700 block mb-1">
+                      3. ค่าส่งจริง (฿)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      placeholder="0"
+                      value={batchShippingCostInput}
+                      onChange={(e) => setBatchShippingCostInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm font-medium bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:border-zinc-900 outline-none tabular-nums"
+                    />
+                  </div>
                 </div>
 
                 <button
                   type="submit"
                   disabled={!batchOrderInput.trim() || !batchTrackInput.trim() || isSavingBatchTrack}
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition disabled:opacity-40"
+                  className="w-full py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-sm transition disabled:opacity-40"
                 >
-                  {isSavingBatchTrack ? 'กำลังบันทึก...' : '✅ บันทึกเลขพัสดุ & ไปกล่องถัดไป'}
+                  {isSavingBatchTrack ? 'กำลังบันทึก...' : 'บันทึกเลขพัสดุ & ค่าส่ง'}
                 </button>
 
                 {batchLogs.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100 space-y-1.5 max-h-40 overflow-y-auto">
-                    <p className="text-[11px] font-bold text-slate-500">
+                  <div className="pt-3 border-t border-zinc-100 space-y-1.5 max-h-40 overflow-y-auto">
+                    <p className="text-[11px] font-medium text-zinc-500">
                       บันทึกแล้วในรอบนี้ ({batchLogs.length} กล่อง):
                     </p>
                     {batchLogs.map((log, i) => (
                       <div
                         key={i}
-                        className="flex items-center justify-between text-xs p-2 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-200"
+                        className="flex items-center justify-between text-xs p-2 rounded-xl bg-zinc-50 text-zinc-900 border border-zinc-200"
                       >
-                        <span className="font-mono font-bold">{log.orderNo} ({log.customer})</span>
-                        <span className="font-mono font-bold">{log.trackingNo}</span>
+                        <span className="font-mono font-medium">{log.orderNo} ({log.customer})</span>
+                        <span className="font-mono font-medium tabular-nums">
+                          {log.trackingNo}
+                          {log.shippingCost > 0 ? ` · ค่าส่ง ฿${log.shippingCost}` : ''}
+                        </span>
                       </div>
                     ))}
                   </div>
