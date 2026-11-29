@@ -22,6 +22,7 @@ import {
   Megaphone,
   Lock,
   Layers,
+  type LucideIcon,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import GoogleSheetsModal from '@/components/GoogleSheetsModal';
@@ -32,7 +33,7 @@ interface NavItem {
   mobileLabel: string;
   sublabel: string;
   badge?: string;
-  icon: any;
+  icon: LucideIcon;
   isSubItem?: boolean;
 }
 

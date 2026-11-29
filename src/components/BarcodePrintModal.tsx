@@ -19,6 +19,7 @@ import {
   connectNiimbotSerial,
   disconnectNiimbot,
   getNiimbotConnectionInfo,
+  onNiimbotConnectionChange,
   printDirectToNiimbotB2Pro,
   printNiimbotRulerTest,
   NiimbotConnectionInfo,
@@ -86,7 +87,7 @@ export default function BarcodePrintModal({
         const saved = localStorage.getItem('vivida_niimbot_density');
         if (saved) {
           const val = Number(saved);
-          if (val >= 1 && val <= 5) return val;
+          if (Number.isInteger(val) && val >= 1 && val <= 5) return val;
         }
       } catch {}
     }
@@ -97,18 +98,30 @@ export default function BarcodePrintModal({
       try {
         const saved = localStorage.getItem('vivida_niimbot_dpi');
         if (saved === '203' || saved === '300') {
-          const val = Number(saved) as 203 | 300;
-          setNiimbotDpi(val);
-          return val;
+          return Number(saved) as 203 | 300;
         }
       } catch {}
     }
-    setNiimbotDpi(300);
     return 300; // Default to 300 DPI
   });
+  const [isConnecting, setIsConnecting] = useState(false);
   const [isDirectPrinting, setIsDirectPrinting] = useState(false);
   const [directPrintStatus, setDirectPrintStatus] = useState<string>('');
   const [directPrintError, setDirectPrintError] = useState<string>('');
+  const [widthInput, setWidthInput] = useState<string>(() => String(config.widthCm));
+  const [heightInput, setHeightInput] = useState<string>(() => String(config.heightCm));
+
+  useEffect(() => {
+    setWidthInput(String(config.widthCm));
+  }, [config.widthCm]);
+
+  useEffect(() => {
+    setHeightInput(String(config.heightCm));
+  }, [config.heightCm]);
+
+  useEffect(() => {
+    setNiimbotDpi(niimbotDpiState);
+  }, [niimbotDpiState]);
 
   const handleSetNiimbotDensity = (lvl: number) => {
     setNiimbotDensity(lvl);
@@ -129,7 +142,7 @@ export default function BarcodePrintModal({
     }
   };
 
-  // Load saved config and initialize selected product copies
+  // Load saved config, sync localStorage settings, subscribe connection state, and initialize selected product copies
   useEffect(() => {
     if (!isOpen) return;
     const saved = getSavedBarcodeConfig();
@@ -137,6 +150,28 @@ export default function BarcodePrintModal({
     setNiimbotConn(getNiimbotConnectionInfo());
     setDirectPrintStatus('');
     setDirectPrintError('');
+
+    if (typeof window !== 'undefined') {
+      try {
+        const savedDensity = localStorage.getItem(LS_NIIMBOT_DENSITY_KEY);
+        if (savedDensity) {
+          const val = Number(savedDensity);
+          if (Number.isInteger(val) && val >= 1 && val <= 5) {
+            setNiimbotDensity(val);
+          }
+        }
+        const savedDpi = localStorage.getItem(LS_NIIMBOT_DPI_KEY);
+        if (savedDpi === '203' || savedDpi === '300') {
+          const dpiNum = Number(savedDpi) as 203 | 300;
+          setNiimbotDpiState(dpiNum);
+          setNiimbotDpi(dpiNum);
+        }
+      } catch {}
+    }
+
+    const unsubscribe = onNiimbotConnectionChange((info) => {
+      setNiimbotConn(info);
+    });
 
     const nextCopies: Record<string, number> = {};
     if (initialSelectedProducts && initialSelectedProducts.length > 0) {
@@ -155,6 +190,10 @@ export default function BarcodePrintModal({
     }
     setCopiesMap(nextCopies);
     setSearchTerm('');
+
+    return () => {
+      unsubscribe();
+    };
   }, [isOpen, initialSelectedProducts, products]);
 
   // Persist config changes
@@ -311,30 +350,40 @@ export default function BarcodePrintModal({
 
   // Direct Web Bluetooth / Web Serial connection handlers for NIIMBOT B2 Pro
   const handleConnectBluetooth = async () => {
+    if (isConnecting || isDirectPrinting) return;
+    setIsConnecting(true);
     setDirectPrintError('');
     setDirectPrintStatus('กำลังค้นหาเครื่องปริ้น NIIMBOT B2 Pro ผ่าน Bluetooth...');
     try {
       const info = await connectNiimbotBluetooth();
-      setNiimbotConn(info);
-      setNiimbotDpi(niimbotDpiState);
-      setDirectPrintStatus(`เชื่อมต่อสำเร็จ: ${info.deviceName} (${niimbotDpiState} DPI) พร้อมสั่งปริ้นทันที!`);
+      const syncedDpi = info.detectedDpi ?? niimbotDpiState;
+      handleSetNiimbotDpi(syncedDpi);
+      setNiimbotConn(getNiimbotConnectionInfo());
+      setDirectPrintStatus(`เชื่อมต่อสำเร็จ: ${info.deviceName} (${syncedDpi} DPI) พร้อมสั่งปริ้นทันที!`);
     } catch (err: any) {
       setDirectPrintStatus('');
       setDirectPrintError(err?.message || 'ไม่สามารถเชื่อมต่อ Bluetooth ได้');
+    } finally {
+      setIsConnecting(false);
     }
   };
 
   const handleConnectUsb = async () => {
+    if (isConnecting || isDirectPrinting) return;
+    setIsConnecting(true);
     setDirectPrintError('');
     setDirectPrintStatus('กำลังเชื่อมต่อเครื่องปริ้น NIIMBOT B2 Pro ผ่านสาย USB...');
     try {
       const info = await connectNiimbotSerial();
-      setNiimbotConn(info);
-      setNiimbotDpi(niimbotDpiState);
-      setDirectPrintStatus(`เชื่อมต่อสาย USB สำเร็จ: ${info.deviceName} (${niimbotDpiState} DPI) พร้อมสั่งปริ้นทันที!`);
+      const syncedDpi = info.detectedDpi ?? niimbotDpiState;
+      handleSetNiimbotDpi(syncedDpi);
+      setNiimbotConn(getNiimbotConnectionInfo());
+      setDirectPrintStatus(`เชื่อมต่อสาย USB สำเร็จ: ${info.deviceName} (${syncedDpi} DPI) พร้อมสั่งปริ้นทันที!`);
     } catch (err: any) {
       setDirectPrintStatus('');
       setDirectPrintError(err?.message || 'ไม่สามารถเชื่อมต่อสาย USB ได้');
+    } finally {
+      setIsConnecting(false);
     }
   };
 
@@ -439,6 +488,7 @@ export default function BarcodePrintModal({
     };
 
     try {
+      setNiimbotDpi(testDpi);
       await printDirectToNiimbotB2Pro(testItems, testConfig, {
         density: niimbotDensity,
         dpi: testDpi,
@@ -454,6 +504,7 @@ export default function BarcodePrintModal({
       setDirectPrintStatus('');
       setDirectPrintError(err?.message || 'เกิดข้อผิดพลาดในการพิมพ์แผ่นทดสอบ');
     } finally {
+      setNiimbotDpi(niimbotDpiState);
       setIsDirectPrinting(false);
     }
   };
@@ -946,8 +997,8 @@ export default function BarcodePrintModal({
         if (config.splitSheet && slots.length === 2) {
           const slotTopPx = i === 0
             ? Math.round(0.01 * pxPerCm)
-            : Math.round(1.50 * pxPerCm);
-          const slotHPx = Math.round((slotHCm - 0.02) * pxPerCm);
+            : Math.round((config.heightCm / 2) * pxPerCm);
+          const slotHPx = Math.max(20, Math.round((slotHCm - 0.02) * pxPerCm));
           const slotHCmEffective = slotHPx / pxPerCm;
           ctx.translate(0, slotTopPx);
           ctx.beginPath();
@@ -1349,17 +1400,21 @@ export default function BarcodePrintModal({
                         <button
                           type="button"
                           onClick={handleConnectBluetooth}
-                          disabled={isDirectPrinting}
-                          className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
+                          disabled={isDirectPrinting || isConnecting}
+                          className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
                         >
-                          <Bluetooth className="w-3.5 h-3.5" />
-                          <span>เชื่อมต่อ Bluetooth (B21 / B2 Pro)</span>
+                          {isConnecting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Bluetooth className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isConnecting ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Bluetooth (B21 / B2 Pro)'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={handleConnectUsb}
-                          disabled={isDirectPrinting}
-                          className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1.5 border border-white/20 transition active:scale-95"
+                          disabled={isDirectPrinting || isConnecting}
+                          className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 border border-white/20 transition active:scale-95"
                         >
                           <Usb className="w-3.5 h-3.5" />
                           <span>ต่อสาย USB</span>
@@ -1369,8 +1424,8 @@ export default function BarcodePrintModal({
                       <button
                         type="button"
                         onClick={handleDisconnectNiimbot}
-                        disabled={isDirectPrinting}
-                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 text-[11px] font-bold transition"
+                        disabled={isDirectPrinting || isConnecting}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-50 text-rose-200 border border-rose-400/30 text-[11px] font-bold transition"
                       >
                         สลับ / ตัดการเชื่อมต่อ
                       </button>
@@ -1606,12 +1661,22 @@ export default function BarcodePrintModal({
                           step="0.1"
                           min="1.5"
                           max="12"
-                          value={config.widthCm}
+                          value={widthInput}
                           onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            if (!isNaN(val)) {
-                              updateConfig({ widthCm: Math.min(12, Math.max(1.0, val)) });
+                            const raw = e.target.value;
+                            setWidthInput(raw);
+                            const val = parseFloat(raw);
+                            if (Number.isFinite(val) && val >= 1.5 && val <= 12) {
+                              updateConfig({ widthCm: Math.round(val * 10) / 10 });
                             }
+                          }}
+                          onBlur={() => {
+                            const val = parseFloat(widthInput);
+                            const clamped = Number.isFinite(val)
+                              ? Math.min(12, Math.max(1.5, Math.round(val * 10) / 10))
+                              : config.widthCm;
+                            updateConfig({ widthCm: clamped });
+                            setWidthInput(String(clamped));
                           }}
                           className="w-full text-center font-mono font-black text-base py-1.5 px-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
                         />
@@ -1655,12 +1720,22 @@ export default function BarcodePrintModal({
                           step="0.1"
                           min="1.0"
                           max="15"
-                          value={config.heightCm}
+                          value={heightInput}
                           onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            if (!isNaN(val)) {
-                              updateConfig({ heightCm: Math.min(15, Math.max(0.8, val)) });
+                            const raw = e.target.value;
+                            setHeightInput(raw);
+                            const val = parseFloat(raw);
+                            if (Number.isFinite(val) && val >= 1.0 && val <= 15) {
+                              updateConfig({ heightCm: Math.round(val * 10) / 10 });
                             }
+                          }}
+                          onBlur={() => {
+                            const val = parseFloat(heightInput);
+                            const clamped = Number.isFinite(val)
+                              ? Math.min(15, Math.max(1.0, Math.round(val * 10) / 10))
+                              : config.heightCm;
+                            updateConfig({ heightCm: clamped });
+                            setHeightInput(String(clamped));
                           }}
                           className="w-full text-center font-mono font-black text-base py-1.5 px-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500"
                         />

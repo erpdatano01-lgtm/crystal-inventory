@@ -13,6 +13,27 @@ import {
 } from '@/lib/inventoryService';
 import { encodeCode128B } from '@/lib/barcodeGenerator';
 import { Product, Order, PackingLog, PackedItemLogEntry } from '@/types';
+
+interface BrowserBarcodeDetector {
+  detect(source: HTMLVideoElement): Promise<Array<{ rawValue?: string }>>;
+}
+
+interface ZXingDecoder {
+  BrowserMultiFormatReader: new () => {
+    decodeFromCanvas(canvas: HTMLCanvasElement): { getText(): string } | null;
+  };
+}
+
+interface PackingWindow extends Window {
+  webkitAudioContext?: typeof AudioContext;
+  BarcodeDetector?: new (options: { formats: string[] }) => BrowserBarcodeDetector;
+  ZXing?: ZXingDecoder;
+}
+
+interface PackagingDeductItem {
+  productId: string;
+  newQty: number;
+}
 import {
   Video,
   Camera,
@@ -188,7 +209,8 @@ export default function PackingPage() {
   const playAudioCue = (type: 'order_open' | 'item_verified' | 'all_items_ready' | 'box_sealed' | 'error') => {
     if (!soundEnabled) return;
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const win = window as PackingWindow;
+      const AudioCtx = window.AudioContext || win.webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
 
@@ -685,9 +707,10 @@ export default function PackingPage() {
   // 4. In-Camera Barcode Detection Engine
   const detectBarcodeFromVideoFrame = async (video: HTMLVideoElement): Promise<string | null> => {
     // Strategy A: Native Browser BarcodeDetector (Supported in modern Chrome, Edge, and iOS/macOS Safari)
-    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+    const win = typeof window !== 'undefined' ? (window as PackingWindow) : undefined;
+    if (win?.BarcodeDetector) {
       try {
-        const detector = new (window as any).BarcodeDetector({
+        const detector = new win.BarcodeDetector({
           formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'qr_code'],
         });
         const barcodes = await detector.detect(video);
@@ -700,9 +723,9 @@ export default function PackingPage() {
     }
 
     // Strategy B: ZXing Javascript Decoder fallback
-    if (typeof window !== 'undefined' && (window as any).ZXing) {
+    if (win?.ZXing) {
       try {
-        const ZXing = (window as any).ZXing;
+        const ZXing = win.ZXing;
         if (!zxingReaderRef.current) {
           zxingReaderRef.current = new ZXing.BrowserMultiFormatReader();
         }
@@ -1217,11 +1240,15 @@ export default function PackingPage() {
         }),
       });
       if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.deducted) && data.deducted.length > 0) {
+        const data = (await res.json()) as {
+          deducted?: PackagingDeductItem[];
+          totalPackagingCost?: number;
+        };
+        const deducted = data.deducted;
+        if (Array.isArray(deducted) && deducted.length > 0) {
           setProducts((prev) =>
             prev.map((p) => {
-              const hit = data.deducted.find((d: any) => d.productId === p.id);
+              const hit = deducted.find((d) => d.productId === p.id);
               return hit
                 ? {
                     ...p,
@@ -1232,7 +1259,7 @@ export default function PackingPage() {
             })
           );
           showToast(
-            `📦 ตัดสต็อกแพ็คเกจจิ้ง ${data.deducted.length} รายการ (฿${data.totalPackagingCost}) เรียบร้อย!`
+            `📦 ตัดสต็อกแพ็คเกจจิ้ง ${deducted.length} รายการ (฿${data.totalPackagingCost ?? 0}) เรียบร้อย!`
           );
         }
       }

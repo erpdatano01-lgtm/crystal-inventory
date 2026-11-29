@@ -4,6 +4,7 @@ import {
   checkPasscode,
   createAuthToken,
 } from '@/lib/passcodeAuth';
+import { getErrorMessage } from '@/lib/errorUtils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,8 +31,8 @@ export async function POST(request: NextRequest) {
       maxAge: 60 * 60 * 24 * 30, // 30 days
     });
     return res;
-  } catch (err: any) {
-    console.error('Passcode auth error:', err);
+  } catch (err: unknown) {
+    console.error('Passcode auth error:', getErrorMessage(err));
     return NextResponse.json(
       { success: false, error: 'เกิดข้อผิดพลาดในการตรวจสอบรหัสผ่าน' },
       { status: 500 }

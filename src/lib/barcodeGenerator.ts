@@ -276,19 +276,66 @@ export const BARCODE_SIZE_PRESETS: BarcodePresetItem[] = [
 
 const LS_BARCODE_CONFIG_KEY = 'vivida_barcode_config_v2';
 
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export function getSavedBarcodeConfig(): BarcodeLabelConfig {
   if (typeof window === 'undefined') return DEFAULT_BARCODE_CONFIG;
   try {
     const raw = localStorage.getItem(LS_BARCODE_CONFIG_KEY);
     if (!raw) return DEFAULT_BARCODE_CONFIG;
     const parsed = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return DEFAULT_BARCODE_CONFIG;
+    }
+
+    const validProfiles: PrinterModelProfile[] = ['niimbot_b21_pro', 'easyprint_es9920ew', 'a4_sheet'];
+    const printerProfile = validProfiles.includes(parsed.printerProfile)
+      ? (parsed.printerProfile as PrinterModelProfile)
+      : DEFAULT_BARCODE_CONFIG.printerProfile;
+
+    const paperMode: 'roll' | 'a4' =
+      parsed.paperMode === 'roll' || parsed.paperMode === 'a4'
+        ? parsed.paperMode
+        : DEFAULT_BARCODE_CONFIG.paperMode;
+
+    const fontScale: 'sm' | 'md' | 'lg' =
+      parsed.fontScale === 'sm' || parsed.fontScale === 'md' || parsed.fontScale === 'lg'
+        ? parsed.fontScale
+        : DEFAULT_BARCODE_CONFIG.fontScale;
+
     return {
-      ...DEFAULT_BARCODE_CONFIG,
-      ...parsed,
-      widthCm: Number(parsed.widthCm) > 0 ? Number(parsed.widthCm) : DEFAULT_BARCODE_CONFIG.widthCm,
-      heightCm: Number(parsed.heightCm) > 0 ? Number(parsed.heightCm) : DEFAULT_BARCODE_CONFIG.heightCm,
+      printerProfile,
+      widthCm: clampNumber(parsed.widthCm, 1.5, 12, DEFAULT_BARCODE_CONFIG.widthCm),
+      heightCm: clampNumber(parsed.heightCm, 1.0, 15, DEFAULT_BARCODE_CONFIG.heightCm),
+      paperMode,
       columnsPerRow:
         parsed.columnsPerRow === 2 || parsed.columnsPerRow === 3 ? parsed.columnsPerRow : 1,
+      columnGapCm: clampNumber(parsed.columnGapCm, 0, 2, DEFAULT_BARCODE_CONFIG.columnGapCm),
+      offsetXMm: clampNumber(parsed.offsetXMm, -5, 5, DEFAULT_BARCODE_CONFIG.offsetXMm),
+      offsetYMm: clampNumber(parsed.offsetYMm, -5, 5, DEFAULT_BARCODE_CONFIG.offsetYMm),
+      showStoreName:
+        typeof parsed.showStoreName === 'boolean'
+          ? parsed.showStoreName
+          : DEFAULT_BARCODE_CONFIG.showStoreName,
+      showStoneName:
+        typeof parsed.showStoneName === 'boolean'
+          ? parsed.showStoneName
+          : DEFAULT_BARCODE_CONFIG.showStoneName,
+      showWeightAndDim:
+        typeof parsed.showWeightAndDim === 'boolean'
+          ? parsed.showWeightAndDim
+          : DEFAULT_BARCODE_CONFIG.showWeightAndDim,
+      showPrice:
+        typeof parsed.showPrice === 'boolean' ? parsed.showPrice : DEFAULT_BARCODE_CONFIG.showPrice,
+      showSkuText:
+        typeof parsed.showSkuText === 'boolean'
+          ? parsed.showSkuText
+          : DEFAULT_BARCODE_CONFIG.showSkuText,
+      fontScale,
       splitSheet: Boolean(parsed.splitSheet),
       splitMode:
         parsed.splitMode === 'top' || parsed.splitMode === 'bottom' ? parsed.splitMode : 'both',

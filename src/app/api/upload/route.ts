@@ -1,21 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { uploadToR2, isR2Configured } from '@/lib/r2';
+import { uploadToR2, isR2Configured, isValidR2Folder } from '@/lib/r2';
+import { getErrorMessage } from '@/lib/errorUtils';
 
 export const runtime = 'nodejs';
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/webp',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
 
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
-    const folder = (formData.get('folder') as 'receipts' | 'products' | 'packing') || 'products';
+    const rawFolder = formData.get('folder');
+    const folder = rawFolder ? rawFolder : 'products';
     const sku = (formData.get('sku') as string) || undefined;
 
     if (!file) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
+    if (!isValidR2Folder(folder)) {
+      return NextResponse.json({ error: 'Invalid upload folder' }, { status: 400 });
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: 'ไฟล์มีขนาดใหญ่เกิน 10 MB' },
+        { status: 413 }
+      );
+    }
+
+    const contentType = (file.type || 'image/webp').toLowerCase();
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(contentType)) {
+      return NextResponse.json(
+        { error: `ไม่รองรับชนิดไฟล์ ${contentType}` },
+        { status: 400 }
+      );
+    }
+
     const fileName = file.name || `img_${Date.now()}.webp`;
-    const contentType = file.type || 'image/webp';
 
     // If R2 is not configured, fall back to Data URL for instant local demo mode
     if (!isR2Configured) {
@@ -41,10 +72,10 @@ export async function POST(request: NextRequest) {
       fileName,
       storage: 'cloudflare_r2',
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Upload error:', error);
     return NextResponse.json(
-      { error: error.message || 'Failed to upload image' },
+      { error: getErrorMessage(error, 'Failed to upload image') },
       { status: 500 }
     );
   }

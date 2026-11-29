@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
-import { Order } from '@/types';
+import { getErrorMessage } from '@/lib/errorUtils';
+import { Order, OrderItem } from '@/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -8,84 +9,92 @@ export const revalidate = 0;
 
 // GET all orders
 export async function GET() {
-  if (!isSupabaseAdminConfigured || !supabaseAdmin) {
-    return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
-  }
+  try {
+    if (!isSupabaseAdminConfigured || !supabaseAdmin) {
+      return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
+    }
 
-  // 1. Try fetching from orders table
-  const { data: orders, error: ordErr } = await supabaseAdmin
-    .from('orders')
-    .select('*')
-    .order('created_at', { ascending: false });
+    // 1. Try fetching from orders table
+    const { data: orders, error: ordErr } = await supabaseAdmin
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false });
 
-  if (!ordErr && orders) {
-    return NextResponse.json(orders);
-  }
+    if (!ordErr && orders) {
+      return NextResponse.json(orders);
+    }
 
-  // 2. Fallback: Parse from stock_movements where reason = 'SOLD'
-  const { data: movements } = await supabaseAdmin
-    .from('stock_movements')
-    .select('*, products(*)')
-    .eq('reason', 'SOLD')
-    .order('created_at', { ascending: false });
+    // 2. Fallback: Parse from stock_movements where reason = 'SOLD'
+    const { data: movements, error: movErr } = await supabaseAdmin
+      .from('stock_movements')
+      .select('*, products(*)')
+      .eq('reason', 'SOLD')
+      .order('created_at', { ascending: false });
 
-  const reconstructedOrders: Order[] = [];
-  const seenOrderKeys = new Set<string>();
+    if (movErr) {
+      return NextResponse.json({ error: movErr.message }, { status: 500 });
+    }
 
-  for (const m of movements || []) {
-    try {
-      if (m.note && m.note.startsWith('{')) {
-        const parsed = JSON.parse(m.note);
-        if (parsed.order_no) {
-          const key = parsed.id || parsed.order_no;
-          if (!seenOrderKeys.has(key)) {
-            seenOrderKeys.add(key);
-            reconstructedOrders.push(parsed);
+    const reconstructedOrders: Order[] = [];
+    const seenOrderKeys = new Set<string>();
+
+    for (const m of movements || []) {
+      try {
+        if (m.note && m.note.startsWith('{')) {
+          const parsed = JSON.parse(m.note);
+          if (parsed.order_no) {
+            const key = parsed.id || parsed.order_no;
+            if (!seenOrderKeys.has(key)) {
+              seenOrderKeys.add(key);
+              reconstructedOrders.push(parsed);
+            }
+            continue;
           }
-          continue;
         }
+      } catch {
+        // not json, continue
       }
-    } catch {
-      // not json, continue
+
+      // Default synthetic order if legacy sold movement
+      const p = m.products;
+      if (p) {
+        reconstructedOrders.push({
+          id: m.id,
+          order_no: `REC-${new Date(m.created_at).toISOString().slice(2, 7).replace('-', '')}-${m.id.slice(0, 4).toUpperCase()}`,
+          order_date: new Date(m.created_at).toISOString().slice(0, 10),
+          customer_name: 'ลูกค้าทั่วไป (Walk-in)',
+          channel: 'WALK_IN',
+          items: [
+            {
+              product_id: p.id,
+              sku: p.sku,
+              name: p.name,
+              stone_type: p.stone_type,
+              unit_price: Number(p.selling_price) || 0,
+              cost_price: Number(p.cost_price) || 0,
+              qty: 1,
+              weight_grams: p.weight_grams,
+              r2_thumbnail_url: p.r2_thumbnail_url,
+            },
+          ],
+          subtotal: Number(p.selling_price) || 0,
+          discount: 0,
+          shipping_fee: 0,
+          total_amount: Number(p.selling_price) || 0,
+          total_cost: Number(p.cost_price) || 0,
+          profit: (Number(p.selling_price) || 0) - (Number(p.cost_price) || 0),
+          payment_method: 'โอนเงิน',
+          notes: m.note || null,
+          status: 'PAID',
+          created_at: m.created_at,
+        });
+      }
     }
 
-    // Default synthetic order if legacy sold movement
-    const p = m.products;
-    if (p) {
-      reconstructedOrders.push({
-        id: m.id,
-        order_no: `REC-${new Date(m.created_at).toISOString().slice(2, 7).replace('-', '')}-${m.id.slice(0, 4).toUpperCase()}`,
-        order_date: new Date(m.created_at).toISOString().slice(0, 10),
-        customer_name: 'ลูกค้าทั่วไป (Walk-in)',
-        channel: 'WALK_IN',
-        items: [
-          {
-            product_id: p.id,
-            sku: p.sku,
-            name: p.name,
-            stone_type: p.stone_type,
-            unit_price: Number(p.selling_price) || 0,
-            cost_price: Number(p.cost_price) || 0,
-            qty: 1,
-            weight_grams: p.weight_grams,
-            r2_thumbnail_url: p.r2_thumbnail_url,
-          },
-        ],
-        subtotal: Number(p.selling_price) || 0,
-        discount: 0,
-        shipping_fee: 0,
-        total_amount: Number(p.selling_price) || 0,
-        total_cost: Number(p.cost_price) || 0,
-        profit: (Number(p.selling_price) || 0) - (Number(p.cost_price) || 0),
-        payment_method: 'โอนเงิน',
-        notes: m.note || null,
-        status: 'PAID',
-        created_at: m.created_at,
-      });
-    }
+    return NextResponse.json(reconstructedOrders);
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
-
-  return NextResponse.json(reconstructedOrders);
 }
 
 // POST: create new order / invoice & auto-deduct stock
@@ -321,12 +330,12 @@ export async function PATCH(request: NextRequest) {
 
         if (matchId || matchOrderNo) {
           matchedMovementIds.push(m.id);
-          const baseOrder: any = parsed || {};
+          const baseOrder: Order = (parsed || {}) as Order;
           if (!previousOrderSnapshot) previousOrderSnapshot = baseOrder;
 
-          const combinedItems = Array.isArray(replaceItems)
-            ? replaceItems
-            : [...(baseOrder.items || []), ...(Array.isArray(appendItems) ? appendItems : [])];
+          const combinedItems: OrderItem[] = Array.isArray(replaceItems)
+            ? (replaceItems as OrderItem[])
+            : [...(baseOrder.items || []), ...(Array.isArray(appendItems) ? (appendItems as OrderItem[]) : [])];
 
           const nextDiscount =
             updatePayload.discount !== undefined
@@ -338,7 +347,7 @@ export async function PATCH(request: NextRequest) {
               : Number(baseOrder.shipping_fee || 0);
 
           const nextSubtotal = combinedItems.reduce(
-            (s: number, it: any) => s + (Number(it.unit_price) || 0) * (Number(it.qty) || 1),
+            (s: number, it: OrderItem) => s + (Number(it.unit_price) || 0) * (Number(it.qty) || 1),
             0
           );
           const nextShippingCost =
@@ -346,7 +355,7 @@ export async function PATCH(request: NextRequest) {
               ? Number(updatePayload.shipping_cost) || 0
               : Number(baseOrder.shipping_cost || 0);
           const nextItemsCost = combinedItems.reduce(
-            (s: number, it: any) => s + (Number(it.cost_price) || 0) * (Number(it.qty) || 1),
+            (s: number, it: OrderItem) => s + (Number(it.cost_price) || 0) * (Number(it.qty) || 1),
             0
           );
           const nextTotalCost = nextItemsCost + nextShippingCost;

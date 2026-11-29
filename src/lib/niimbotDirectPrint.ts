@@ -38,6 +38,7 @@ export interface NiimbotConnectionInfo {
     deviceName: string;
     transport: NiimbotTransportType | null;
     dpi: 203 | 300;
+    detectedDpi?: 203 | 300;
     modelId?: number;
     protocolVersion?: number;
 }
@@ -57,6 +58,8 @@ interface ActiveBleConnection {
     server: any;
     writeChar: any;
     notifyChar?: any;
+    notifyTargets?: Array<{ char: any; handler: (event: any) => void }>;
+    onDisconnected?: () => void;
 }
 
 interface ActiveSerialConnection {
@@ -72,10 +75,71 @@ let currentTransport: NiimbotTransportType | null = null;
 let currentDpi: 203 | 300 = 300; // Default to 300 DPI as configured
 
 // Detected hardware capabilities from printer handshake
-let detectedProtocolVersion = 400; // Default to modern V4 (B21 Pro / B2 Pro)
-let detectedModelId = 785; // Default B21 Pro
-let detectedDpi: 203 | 300 = 300;
-let detectedPrintheadDots = 576;
+let detectedProtocolVersion: number | undefined = undefined;
+let detectedModelId: number | undefined = undefined;
+let detectedDpi: 203 | 300 | undefined = undefined;
+let detectedPrintheadDots: number | undefined = undefined;
+
+type ConnectionChangeListener = (info: NiimbotConnectionInfo) => void;
+let connectionListeners: ConnectionChangeListener[] = [];
+
+function notifyConnectionListeners() {
+    const info = getNiimbotConnectionInfo();
+    for (const fn of [...connectionListeners]) {
+        try {
+            fn(info);
+        } catch {
+            // ignore listener error
+        }
+    }
+}
+
+export function onNiimbotConnectionChange(listener: ConnectionChangeListener): () => void {
+    connectionListeners.push(listener);
+    return () => {
+        connectionListeners = connectionListeners.filter((l) => l !== listener);
+    };
+}
+
+function resetDetectedHardwareState() {
+    detectedProtocolVersion = undefined;
+    detectedModelId = undefined;
+    detectedDpi = undefined;
+    detectedPrintheadDots = undefined;
+}
+
+function formatNiimbotConnectionError(err: any, transport: NiimbotTransportType): Error {
+    const name = String(err?.name || '');
+    const msg = String(err?.message || '');
+
+    if (name === 'NotFoundError') {
+        return new Error(
+            transport === 'bluetooth'
+                ? 'ยกเลิกการเลือกเครื่องปริ้นหรือไม่พบเครื่อง NIIMBOT ที่เปิด Bluetooth อยู่'
+                : 'ยกเลิกการเลือกพอร์ต USB หรือไม่พบสายเครื่องปริ้น NIIMBOT ที่เชื่อมต่อ'
+        );
+    }
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+        return new Error(
+            transport === 'bluetooth'
+                ? 'ไม่ได้รับอนุญาตให้ใช้งาน Bluetooth (กรุณากดอนุญาตสิทธิ์และเปิดเว็บผ่าน HTTPS หรือ localhost)'
+                : 'ไม่ได้รับอนุญาตให้ใช้งานพอร์ต USB (กรุณากดอนุญาตสิทธิ์และเปิดเว็บผ่าน HTTPS หรือ localhost)'
+        );
+    }
+    if (name === 'NetworkError' || msg.toLowerCase().includes('gatt')) {
+        return new Error(
+            'การเชื่อมต่อ Bluetooth หลุดหรือไม่สามารถสื่อสารกับเครื่องปริ้นได้ (หากเปิดแอป NIIMBOT บนคอม/มือถืออยู่ กรุณาปิดหรือตัดการเชื่อมต่อในแอปก่อน)'
+        );
+    }
+    if (name === 'InvalidStateError') {
+        return new Error(
+            transport === 'serial'
+                ? 'พอร์ต USB ถูกเปิดใช้งานค้างอยู่ กรุณาถอดสายแล้วเสียบใหม่หรือรีเฟรชหน้าเว็บ'
+                : 'สถานะ Bluetooth ไม่พร้อมใช้งาน กรุณาปิดแล้วเปิดเครื่องปริ้นใหม่อีกครั้ง'
+        );
+    }
+    return err instanceof Error ? err : new Error(msg || 'ไม่สามารถเชื่อมต่อเครื่องปริ้น NIIMBOT ได้');
+}
 
 const MAX_TRACE_LOGS = 80;
 function logTrace(msg: string) {
@@ -94,7 +158,7 @@ function logTrace(msg: string) {
 function isV4Protocol(): boolean {
     const nameLower = (currentDeviceName || '').toLowerCase();
     return (
-        detectedProtocolVersion >= 300 ||
+        (detectedProtocolVersion !== undefined && detectedProtocolVersion >= 300) ||
         detectedModelId === 785 || // B21 Pro
         detectedModelId === 6912 || // B2 Pro
         detectedModelId === 4097 || // B1 Pro
@@ -102,8 +166,7 @@ function isV4Protocol(): boolean {
         detectedModelId === 2560 || // M2_H
         nameLower.includes('pro') ||
         nameLower.includes('b21') ||
-        nameLower.includes('b2') ||
-        currentDpi === 300
+        nameLower.includes('b2')
     );
 }
 
@@ -271,6 +334,7 @@ export function getNiimbotConnectionInfo(): NiimbotConnectionInfo {
         deviceName: isBleAlive || isSerialAlive ? currentDeviceName : '',
         transport: currentTransport,
         dpi: currentDpi,
+        detectedDpi: isBleAlive || isSerialAlive ? detectedDpi : undefined,
         modelId: isBleAlive || isSerialAlive ? detectedModelId : undefined,
         protocolVersion: isBleAlive || isSerialAlive ? detectedProtocolVersion : undefined,
     };
@@ -292,141 +356,206 @@ export async function connectNiimbotBluetooth(): Promise<NiimbotConnectionInfo> 
         );
     }
 
-    const device = await nav.bluetooth.requestDevice({
-        filters: [
-            { namePrefix: 'B2' },
-            { namePrefix: 'NIIMBOT' },
-            { namePrefix: 'B21' },
-            { namePrefix: 'B1' },
-            { namePrefix: 'B3' },
-            { namePrefix: 'D1' },
-        ],
-        optionalServices: NIIMBOT_BLE_SERVICES,
-    });
+    let device: any;
+    try {
+        device = await nav.bluetooth.requestDevice({
+            filters: [
+                { namePrefix: 'B2' },
+                { namePrefix: 'NIIMBOT' },
+                { namePrefix: 'B21' },
+                { namePrefix: 'B1' },
+                { namePrefix: 'B3' },
+                { namePrefix: 'D1' },
+            ],
+            optionalServices: NIIMBOT_BLE_SERVICES,
+        });
+    } catch (err: any) {
+        throw formatNiimbotConnectionError(err, 'bluetooth');
+    }
 
-    if (!device.gatt) {
+    if (!device?.gatt) {
         throw new Error('ไม่พบ GATT Server บนเครื่องปริ้น Bluetooth นี้');
     }
 
-    device.addEventListener('gattserverdisconnected', () => {
+    // Close any previous connection before establishing a new one
+    await disconnectNiimbot();
+    resetDetectedHardwareState();
+
+    const notifyCleanups: Array<{ char: any; handler: (event: any) => void }> = [];
+    const onDisconnected = () => {
+        for (const item of notifyCleanups) {
+            try {
+                item.char.removeEventListener('characteristicvaluechanged', item.handler);
+            } catch {
+                // ignore
+            }
+        }
         activeBle = null;
         if (currentTransport === 'bluetooth') {
             currentTransport = null;
+            currentDeviceName = '';
         }
-    });
+        resetDetectedHardwareState();
+        notifyConnectionListeners();
+    };
+    device.addEventListener('gattserverdisconnected', onDisconnected);
 
-    const server = await device.gatt.connect();
-    const discoveredServices = await server.getPrimaryServices();
+    let server: any = null;
+    try {
+        server = await device.gatt.connect();
+        const discoveredServices = await server.getPrimaryServices();
 
-    // Sort discovered services according to JCBleControl priority order
-    const sortedServices = [...discoveredServices].sort((a, b) => {
-        const idxA = NIIMBOT_BLE_SERVICES.indexOf(String(a.uuid).toLowerCase());
-        const idxB = NIIMBOT_BLE_SERVICES.indexOf(String(b.uuid).toLowerCase());
-        const prioA = idxA === -1 ? 999 : idxA;
-        const prioB = idxB === -1 ? 999 : idxB;
-        return prioA - prioB;
-    });
+        // Sort discovered services according to JCBleControl priority order
+        const sortedServices = [...discoveredServices].sort((a, b) => {
+            const idxA = NIIMBOT_BLE_SERVICES.indexOf(String(a.uuid).toLowerCase());
+            const idxB = NIIMBOT_BLE_SERVICES.indexOf(String(b.uuid).toLowerCase());
+            const prioA = idxA === -1 ? 999 : idxA;
+            const prioB = idxB === -1 ? 999 : idxB;
+            return prioA - prioB;
+        });
 
-    let foundWriteChar: any = null;
-    let foundNotifyChar: any = null;
-    const allNotifyChars: any[] = [];
+        let foundWriteChar: any = null;
+        let foundNotifyChar: any = null;
+        const allNotifyChars: any[] = [];
 
-    // 1. Scan services in priority order following JCBleControl's didDiscoverCharacteristicsForService
-    for (const service of sortedServices) {
-        try {
-            const chars = await service.getCharacteristics();
-            let serviceWrite: any = null;
-            let serviceNotify: any = null;
+        // 1. Scan services in priority order following JCBleControl's didDiscoverCharacteristicsForService
+        for (const service of sortedServices) {
+            try {
+                const chars = await service.getCharacteristics();
+                let serviceWrite: any = null;
+                let serviceNotify: any = null;
 
-            // Check combined Write+Notify UUIDs first (bef8d6c9..., ffe1, 49535343-8841...)
-            for (const c of chars) {
-                const uuid = String(c.uuid).toLowerCase();
-                const props = c.properties;
-                if (props.notify || props.indicate) {
-                    allNotifyChars.push(c);
-                }
-                if (NIIMBOT_COMBINED_CHAR_UUIDS.some((u) => uuid === u || uuid.includes(u.slice(4, 8)))) {
-                    if (props.write || props.writeWithoutResponse) {
-                        serviceWrite = c;
-                    }
+                // Check combined Write+Notify UUIDs first (bef8d6c9..., ffe1, 49535343-8841...)
+                for (const c of chars) {
+                    const uuid = String(c.uuid).toLowerCase();
+                    const props = c.properties;
                     if (props.notify || props.indicate) {
+                        allNotifyChars.push(c);
+                    }
+                    if (NIIMBOT_COMBINED_CHAR_UUIDS.some((u) => uuid === u)) {
+                        if (props.write || props.writeWithoutResponse) {
+                            serviceWrite = c;
+                        }
+                        if (props.notify || props.indicate) {
+                            serviceNotify = c;
+                        }
+                    }
+                }
+
+                // Check known write UUIDs before falling back to any generic write characteristic
+                if (!serviceWrite) {
+                    for (const c of chars) {
+                        const uuid = String(c.uuid).toLowerCase();
+                        const props = c.properties;
+                        if ((props.writeWithoutResponse || props.write) && NIIMBOT_WRITE_CHARACTERISTICS.includes(uuid)) {
+                            serviceWrite = c;
+                            break;
+                        }
+                    }
+                }
+
+                // Otherwise inspect all characteristics in this service for notify & fallback write
+                for (const c of chars) {
+                    const props = c.properties;
+                    if (!serviceNotify && (props.notify || props.indicate)) {
                         serviceNotify = c;
                     }
-                }
-            }
-
-            // Otherwise inspect all characteristics in this service for notify & write
-            for (const c of chars) {
-                const uuid = String(c.uuid).toLowerCase();
-                const props = c.properties;
-                if (!serviceNotify && (props.notify || props.indicate)) {
-                    serviceNotify = c;
-                }
-                if (!serviceWrite && (props.writeWithoutResponse || props.write)) {
-                    if (NIIMBOT_WRITE_CHARACTERISTICS.includes(uuid) || !foundWriteChar) {
+                    if (!serviceWrite && !foundWriteChar && (props.writeWithoutResponse || props.write)) {
                         serviceWrite = c;
                     }
                 }
-            }
 
-            if (serviceWrite && !foundWriteChar) {
-                foundWriteChar = serviceWrite;
-                if (serviceNotify) {
+                if (serviceWrite && !foundWriteChar) {
+                    foundWriteChar = serviceWrite;
+                    if (serviceNotify) {
+                        foundNotifyChar = serviceNotify;
+                    }
+                }
+                if (serviceNotify && !foundNotifyChar) {
                     foundNotifyChar = serviceNotify;
                 }
+            } catch {
+                // Continue scanning remaining services
             }
-            if (serviceNotify && !foundNotifyChar) {
-                foundNotifyChar = serviceNotify;
-            }
-        } catch {
-            // Continue scanning remaining services
         }
-    }
 
-    if (!foundWriteChar) {
-        throw new Error(
-            'เชื่อมต่อ Bluetooth สำเร็จแต่ไม่พบช่องส่งข้อมูลพิมพ์ (หากเปิดแอป NIIMBOT บนคอมอยู่ กรุณากดตัดการเชื่อมต่อหรือปิดแอป NIIMBOT ก่อน เพื่อให้หน้าเว็บเชื่อมต่อตรงได้)'
-        );
-    }
+        if (!foundWriteChar) {
+            throw new Error(
+                'เชื่อมต่อ Bluetooth สำเร็จแต่ไม่พบช่องส่งข้อมูลพิมพ์ (หากเปิดแอป NIIMBOT บนคอมอยู่ กรุณากดตัดการเชื่อมต่อหรือปิดแอป NIIMBOT ก่อน เพื่อให้หน้าเว็บเชื่อมต่อตรงได้)'
+            );
+        }
 
-    rxBuffer = [];
-    lastReceivedPackets.clear();
+        rxBuffer = [];
+        lastReceivedPackets.clear();
 
-    // Subscribe to BLE notifications on all notify characteristics so we never miss printer ACKs
-    const notifyTargets = Array.from(new Set([foundNotifyChar, ...allNotifyChars].filter(Boolean)));
-    for (const nChar of notifyTargets) {
+        // Subscribe to BLE notifications on all notify characteristics so we never miss printer ACKs
+        const notifyTargets = Array.from(new Set([foundNotifyChar, ...allNotifyChars].filter(Boolean)));
+        for (const nChar of notifyTargets) {
+            try {
+                const handler = (event: any) => {
+                    const val = event?.target?.value;
+                    if (val && val.buffer) {
+                        handleIncomingBytes(new Uint8Array(val.buffer, val.byteOffset, val.byteLength));
+                    }
+                };
+                nChar.addEventListener('characteristicvaluechanged', handler);
+                notifyCleanups.push({ char: nChar, handler });
+                await nChar.startNotifications();
+            } catch {
+                // Ignore if a secondary notify characteristic fails
+            }
+        }
+
+        activeBle = {
+            device,
+            server,
+            writeChar: foundWriteChar,
+            notifyChar: foundNotifyChar,
+            notifyTargets: notifyCleanups,
+            onDisconnected,
+        };
+        currentDeviceName = device.name || 'NIIMBOT B21 (Bluetooth)';
+        currentTransport = 'bluetooth';
+
+        const nameLower = currentDeviceName.toLowerCase();
+        if (nameLower.includes('pro')) {
+            currentDpi = 300;
+        }
+
+        await performNiimbotHandshake();
+
+        const info = getNiimbotConnectionInfo();
+        notifyConnectionListeners();
+        return info;
+    } catch (err: any) {
         try {
-            nChar.addEventListener('characteristicvaluechanged', (event: any) => {
-                const val = event?.target?.value;
-                if (val && val.buffer) {
-                    handleIncomingBytes(new Uint8Array(val.buffer, val.byteOffset, val.byteLength));
-                }
-            });
-            await nChar.startNotifications();
+            device.removeEventListener('gattserverdisconnected', onDisconnected);
         } catch {
-            // Ignore if a secondary notify characteristic fails
+            // ignore
         }
+        for (const item of notifyCleanups) {
+            try {
+                item.char.removeEventListener('characteristicvaluechanged', item.handler);
+            } catch {
+                // ignore
+            }
+        }
+        try {
+            if (device?.gatt?.connected) {
+                device.gatt.disconnect();
+            }
+        } catch {
+            // ignore
+        }
+        activeBle = null;
+        if (currentTransport === 'bluetooth') {
+            currentTransport = null;
+            currentDeviceName = '';
+        }
+        resetDetectedHardwareState();
+        notifyConnectionListeners();
+        throw formatNiimbotConnectionError(err, 'bluetooth');
     }
-
-    activeBle = {
-        device,
-        server,
-        writeChar: foundWriteChar,
-        notifyChar: foundNotifyChar,
-    };
-    currentDeviceName = device.name || 'NIIMBOT B21 (Bluetooth)';
-    currentTransport = 'bluetooth';
-
-    // Keep current DPI preference (defaults to 300 DPI as requested)
-    const nameLower = currentDeviceName.toLowerCase();
-    const isPro = nameLower.includes('pro');
-    if (isPro) {
-        currentDpi = 300;
-    }
-
-    await performNiimbotHandshake();
-
-    return getNiimbotConnectionInfo();
 }
 
 /**
@@ -434,6 +563,7 @@ export async function connectNiimbotBluetooth(): Promise<NiimbotConnectionInfo> 
  * Queries protocol version, model ID, and printhead geometry.
  */
 async function performNiimbotHandshake(): Promise<void> {
+    resetDetectedHardwareState();
     logTrace(`performNiimbotHandshake: start (${currentTransport}, name=${currentDeviceName})`);
 
     // 1. openConnect (0xC1 [0x01]) -> expects 0xC2 (printer beeps!)
@@ -487,6 +617,7 @@ async function performNiimbotHandshake(): Promise<void> {
                 currentDpi = 300;
             } else if (dpiFlag === 0x02) {
                 detectedDpi = 203;
+                currentDpi = 203;
             }
             logTrace(`printhead: width=${widthDots}, dpiFlag=${dpiFlag}`);
         }
@@ -506,55 +637,121 @@ export async function connectNiimbotSerial(): Promise<NiimbotConnectionInfo> {
         );
     }
 
-    const port = await nav.serial.requestPort();
-    await port.open({ baudRate: 115200 });
-
-    const writer = port.writable.getWriter();
-    rxBuffer = [];
-    lastReceivedPackets.clear();
-
-    // Start background reader for serial ACKs
-    let reader: any = null;
-    if (port.readable) {
-        try {
-            reader = port.readable.getReader();
-            (async () => {
-                try {
-                    while (true) {
-                        const { value, done } = await reader.read();
-                        if (done) break;
-                        if (value) {
-                            handleIncomingBytes(value);
-                        }
-                    }
-                } catch {
-                    // Serial port closed
-                }
-            })();
-        } catch {
-            // ignore reader error
-        }
+    let port: any;
+    try {
+        port = await nav.serial.requestPort();
+    } catch (err: any) {
+        throw formatNiimbotConnectionError(err, 'serial');
     }
 
-    activeSerial = { port, writer, reader };
-    currentDeviceName = 'NIIMBOT B21 (USB)';
-    currentTransport = 'serial';
+    await disconnectNiimbot();
+    resetDetectedHardwareState();
 
-    await performNiimbotHandshake();
+    let writer: any = null;
+    let reader: any = null;
 
-    return getNiimbotConnectionInfo();
+    try {
+        await port.open({ baudRate: 115200 });
+        writer = port.writable.getWriter();
+        rxBuffer = [];
+        lastReceivedPackets.clear();
+
+        activeSerial = { port, writer, reader: null };
+        currentDeviceName = 'NIIMBOT B21 (USB)';
+        currentTransport = 'serial';
+
+        // Start background reader for serial ACKs
+        if (port.readable) {
+            try {
+                reader = port.readable.getReader();
+                activeSerial.reader = reader;
+                (async () => {
+                    try {
+                        while (true) {
+                            const { value, done } = await reader.read();
+                            if (done) break;
+                            if (value) {
+                                handleIncomingBytes(value);
+                            }
+                        }
+                    } catch {
+                        // Serial port closed or unplugged
+                    } finally {
+                        if (activeSerial?.port === port) {
+                            await disconnectNiimbot();
+                        }
+                    }
+                })();
+            } catch {
+                // ignore reader error
+            }
+        }
+
+        await performNiimbotHandshake();
+
+        const info = getNiimbotConnectionInfo();
+        notifyConnectionListeners();
+        return info;
+    } catch (err: any) {
+        try {
+            if (reader) {
+                await reader.cancel();
+                reader.releaseLock();
+            }
+        } catch {
+            // ignore
+        }
+        try {
+            if (writer) {
+                writer.releaseLock();
+            }
+        } catch {
+            // ignore
+        }
+        try {
+            await port.close();
+        } catch {
+            // ignore
+        }
+        activeSerial = null;
+        if (currentTransport === 'serial') {
+            currentTransport = null;
+            currentDeviceName = '';
+        }
+        resetDetectedHardwareState();
+        notifyConnectionListeners();
+        throw formatNiimbotConnectionError(err, 'serial');
+    }
 }
 
 /**
  * Disconnect active printer connection
  */
 export async function disconnectNiimbot(): Promise<void> {
-    try {
-        if (activeBle?.device?.gatt?.connected) {
-            activeBle.device.gatt.disconnect();
+    if (activeBle) {
+        if (activeBle.onDisconnected && activeBle.device) {
+            try {
+                activeBle.device.removeEventListener('gattserverdisconnected', activeBle.onDisconnected);
+            } catch {
+                // ignore
+            }
         }
-    } catch {
-        // ignore
+        if (activeBle.notifyTargets) {
+            for (const item of activeBle.notifyTargets) {
+                try {
+                    item.char.removeEventListener('characteristicvaluechanged', item.handler);
+                } catch {
+                    // ignore
+                }
+            }
+        }
+        try {
+            if (activeBle.device?.gatt?.connected) {
+                activeBle.device.gatt.disconnect();
+            }
+        } catch {
+            // ignore
+        }
     }
     try {
         if (activeSerial?.reader) {
@@ -578,6 +775,8 @@ export async function disconnectNiimbot(): Promise<void> {
     activeSerial = null;
     currentTransport = null;
     currentDeviceName = '';
+    resetDetectedHardwareState();
+    notifyConnectionListeners();
 }
 
 async function sendRawPacket(packet: Uint8Array): Promise<void> {
@@ -672,16 +871,17 @@ function drawNiimbotLabelRegion(
         (config.showWeightAndDim && specsLine) || (config.showPrice && priceText)
     );
 
-    // Padding calibrated to fill the physical sticker edge-to-edge cleanly
+    // Padding calibrated to fill the physical sticker while preserving a ~1.1mm bottom safety margin
     const sidePadDots = Math.round((isTiny ? 0.08 : 0.12) * dotsPerCm);
     const topPadDots = Math.round((isTiny ? 0.025 : 0.06) * dotsPerCm);
-    const bottomMarginDots = Math.max(isTiny ? 4 : 8, Math.round((isTiny ? 0.025 : 0.04) * dotsPerCm));
-    const printableBottomDots = heightDots - bottomMarginDots;
+    const bottomMarginDots = Math.max(isTiny ? 8 : 12, Math.round(0.11 * dotsPerCm));
+    const printableBottomDots = Math.max(topPadDots + 20, heightDots - bottomMarginDots);
 
-    const bottomRowFontH = Math.max(
+    const rawBottomRowFontH = Math.max(
         config.showPrice && priceText ? priceFontPx : 0,
         config.showWeightAndDim && specsLine ? metaFontPx : 0
     );
+    const bottomRowFontH = rawBottomRowFontH > 0 ? Math.round(rawBottomRowFontH * 1.2) : 0;
     const dividerGap = Math.max(2, Math.round((isTiny ? 0.02 : 0.03) * dotsPerCm));
     const barcodeGapDots = Math.max(2, Math.round((isTiny ? 0.025 : 0.04) * dotsPerCm));
 
@@ -695,28 +895,21 @@ function drawNiimbotLabelRegion(
     let dividerY = 0;
     let bottomY = 0;
 
+    let curY = topPadDots;
+    if (config.showStoreName) curY += storeLineH;
+    if (config.showStoneName) curY += nameLineH;
+    barcodeY = curY + (curY > topPadDots ? barcodeGapDots : 0);
+
     if (hasBottomLine) {
         bottomY = printableBottomDots - bottomRowFontH;
         dividerY = bottomY - dividerGap;
-        const totalTextH = storeLineH + nameLineH + skuLineH;
-        const availableBarcodeH = dividerY - dividerGap - topPadDots - totalTextH - barcodeGapDots;
-        barcodeH = Math.max(isTiny ? 25 : 30, availableBarcodeH);
-
-        let curY = topPadDots;
-        if (config.showStoreName) curY += storeLineH;
-        if (config.showStoneName) curY += nameLineH;
-        barcodeY = curY + (curY > topPadDots ? barcodeGapDots : 0);
-        skuY = barcodeY + barcodeH + barcodeGapDots;
+        skuY = config.showSkuText ? dividerY - dividerGap - skuLineH : dividerY - dividerGap;
+        const maxBarcodeEnd = skuY - (config.showSkuText ? barcodeGapDots : 0);
+        barcodeH = Math.max(12, maxBarcodeEnd - barcodeY);
     } else {
-        skuY = printableBottomDots - skuLineH;
-        const totalTextH = storeLineH + nameLineH;
-        const availableBarcodeH = skuY - barcodeGapDots - topPadDots - totalTextH - (storeLineH || nameLineH ? barcodeGapDots : 0);
-        barcodeH = Math.max(isTiny ? 25 : 30, availableBarcodeH);
-
-        let curY = topPadDots;
-        if (config.showStoreName) curY += storeLineH;
-        if (config.showStoneName) curY += nameLineH;
-        barcodeY = curY + (curY > topPadDots ? barcodeGapDots : 0);
+        skuY = config.showSkuText ? printableBottomDots - skuLineH : printableBottomDots;
+        const maxBarcodeEnd = skuY - (config.showSkuText ? barcodeGapDots : 0);
+        barcodeH = Math.max(12, maxBarcodeEnd - barcodeY);
     }
 
     ctx.fillStyle = '#000000';
@@ -813,6 +1006,7 @@ function encodeSheetToNiimbotRows(
     const hCm = Math.min(15.0, Math.max(1.0, Number(config.heightCm) || 3.0));
 
     const labelWidthMm = Math.min(maxPrintheadMm, wCm * 10);
+    const effectiveWCm = labelWidthMm / 10;
     const labelHeightMm = hCm * 10;
 
     const rawLabelDotsW = Math.round(labelWidthMm * dotsPerMm);
@@ -844,28 +1038,25 @@ function encodeSheetToNiimbotRows(
         ctx.save();
 
         if (slotCount === 2) {
-            // Physical 40x30 mm split roll has:
-            // - Top sticker: 0..14.8 mm
-            // - Inter-label die cut line: ~14.8..15.0 mm
-            // - Bottom sticker: 15.0..29.8 mm
-            // Fills each sticker completely edge-to-edge leaving < 0.5 mm bottom margin!
+            // Dynamic split-sheet layout:
+            // Top sticker starts at 0.1 mm; bottom sticker starts at half sheet height (hCm / 2)
             const slotTopY = i === 0
-                ? Math.round(0.01 * dotsPerCm) // 0.1 mm from top
-                : Math.round(1.50 * dotsPerCm); // 15.0 mm (clears middle die-cut cut)
-            const slotHDots = Math.round((slotHCm - 0.02) * dotsPerCm); // 14.8 mm effective sticker height
+                ? Math.round(0.01 * dotsPerCm)
+                : Math.round((hCm / 2) * dotsPerCm);
+            const slotHDots = Math.max(20, Math.round((slotHCm - 0.02) * dotsPerCm));
             const slotHCmEffective = slotHDots / dotsPerCm;
 
             ctx.translate(0, slotTopY);
             ctx.beginPath();
             ctx.rect(0, 0, widthDots, slotHDots);
             ctx.clip();
-            drawNiimbotLabelRegion(ctx, product, config, wCm, slotHCmEffective, widthDots, slotHDots, dotsPerMm);
+            drawNiimbotLabelRegion(ctx, product, config, effectiveWCm, slotHCmEffective, widthDots, slotHDots, dotsPerMm);
         } else {
             ctx.translate(0, i * slotDots);
             ctx.beginPath();
             ctx.rect(0, 0, widthDots, slotDots);
             ctx.clip();
-            drawNiimbotLabelRegion(ctx, product, config, wCm, slotHCm, widthDots, slotDots, dotsPerMm);
+            drawNiimbotLabelRegion(ctx, product, config, effectiveWCm, slotHCm, widthDots, slotDots, dotsPerMm);
         }
 
         ctx.restore();
@@ -978,7 +1169,8 @@ async function sendNiimbotPage(
         effectiveHeight = Math.min(30, heightDots);
     }
 
-    const reportedPageHeight = Math.max(heightDots, effectiveHeight);
+    // Match SetPageSize (0x13) height to the exact number of rows sent (0..effectiveHeight-1)
+    const reportedPageHeight = Math.max(1, effectiveHeight);
     const useV4 = isV4Protocol();
     logTrace(`sendNiimbotPage: w=${widthDots}, h=${heightDots}, eff=${effectiveHeight}, v4=${useV4}, copies=${copies}`);
 
@@ -1319,8 +1511,8 @@ export async function printNiimbotRulerTest(options?: {
         }
     }
 
-    // Mid die-cut marker at 14.5 mm
-    const midY = Math.round(14.5 * dotsPerMm);
+    // Mid die-cut marker at 15.0 mm (matches split-sheet bottom slot start)
+    const midY = Math.round(15.0 * dotsPerMm);
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(0, midY);
@@ -1331,7 +1523,7 @@ export async function printNiimbotRulerTest(options?: {
     ctx.font = `bold ${Math.round(dotsPerMm * 1.8)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('---- รอยตัดกึ่งกลาง (14.5 mm) ----', widthDots / 2, midY);
+    ctx.fillText('---- รอยตัดกึ่งกลาง (15.0 mm) ----', widthDots / 2, midY);
 
     // Center content for Slot 1 (Top)
     ctx.textBaseline = 'top';

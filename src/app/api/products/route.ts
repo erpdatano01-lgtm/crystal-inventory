@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { loadCampaignStore, setProductCampaignAssignment } from '@/lib/campaignStore';
+import { getErrorMessage } from '@/lib/errorUtils';
 import { Product, ProductStatus } from '@/types';
 
 export const runtime = 'nodejs';
@@ -9,26 +10,30 @@ export const revalidate = 0;
 
 // GET all products
 export async function GET() {
-  if (!isSupabaseAdminConfigured || !supabaseAdmin) {
-    return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
+  try {
+    if (!isSupabaseAdminConfigured || !supabaseAdmin) {
+      return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
+    }
+
+    const [{ data, error }, campaignStore] = await Promise.all([
+      supabaseAdmin.from('products').select('*').order('created_at', { ascending: false }),
+      loadCampaignStore().catch(() => ({ campaigns: [], assignments: {} as Record<string, string> })),
+    ]);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    const normalized = (data || []).map((p: Record<string, unknown>) => ({
+      ...p,
+      is_freebie: Boolean(typeof p.sku === 'string' && p.sku.startsWith('GIFT')),
+      campaign_tag: typeof p.id === 'string' ? campaignStore.assignments[p.id] || null : null,
+    }));
+
+    return NextResponse.json(normalized);
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
-
-  const [{ data, error }, campaignStore] = await Promise.all([
-    supabaseAdmin.from('products').select('*').order('created_at', { ascending: false }),
-    loadCampaignStore().catch(() => ({ campaigns: [], assignments: {} as Record<string, string> })),
-  ]);
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  const normalized = (data || []).map((p: any) => ({
-    ...p,
-    is_freebie: Boolean(p.sku?.startsWith('GIFT')),
-    campaign_tag: campaignStore.assignments[p.id] || null,
-  }));
-
-  return NextResponse.json(normalized);
 }
 
 // POST: create product + initial stock movement

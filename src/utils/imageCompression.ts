@@ -21,7 +21,7 @@ export async function compressAndConvertToWebP(
 ): Promise<CompressionResult> {
   return new Promise((resolve, reject) => {
     // Check if browser supports Canvas / FileReader
-    if (!window.FileReader || !window.HTMLCanvasElement) {
+    if (typeof window === "undefined" || !window.FileReader || !window.HTMLCanvasElement) {
       reject(new Error("เบราว์เซอร์ไม่รองรับ HTML5 Canvas สำหรับบีบอัดรูป"));
       return;
     }

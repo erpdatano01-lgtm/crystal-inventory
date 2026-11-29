@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { getErrorMessage } from '@/lib/errorUtils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -7,20 +8,24 @@ export const revalidate = 0;
 
 // GET all stock lots
 export async function GET() {
-  if (!isSupabaseAdminConfigured || !supabaseAdmin) {
-    return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
+  try {
+    if (!isSupabaseAdminConfigured || !supabaseAdmin) {
+      return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from('stock_lots')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json(data || []);
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
-
-  const { data, error } = await supabaseAdmin
-    .from('stock_lots')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json(data || []);
 }
 
 // POST: create a new stock lot
@@ -56,8 +61,8 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json(data);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
 }
 
@@ -102,8 +107,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     return NextResponse.json(data);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
 }
 
@@ -121,10 +126,14 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Unlink products that have this lot_id first
-    await supabaseAdmin
+    const { error: unlinkError } = await supabaseAdmin
       .from('products')
       .update({ lot_id: null })
       .eq('lot_id', id);
+
+    if (unlinkError) {
+      return NextResponse.json({ error: unlinkError.message }, { status: 500 });
+    }
 
     const { error } = await supabaseAdmin
       .from('stock_lots')
@@ -136,7 +145,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     return NextResponse.json({ success: true, deletedId: id });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
   }
 }

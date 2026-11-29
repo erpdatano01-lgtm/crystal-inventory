@@ -20,6 +20,7 @@ const LS_EXPENSES = 'crystal_expenses_v2';
 const LS_LOTS = 'crystal_stock_lots_v2';
 const LS_PRODUCTS = 'crystal_products_v2';
 const LS_MOVEMENTS = 'crystal_movements_v2';
+const LS_PENDING_PRODUCTS = 'crystal_pending_products_v1';
 
 // Local storage fallback helper
 function getLocal<T>(key: string, seed: T): T {
@@ -44,13 +45,15 @@ function setLocal<T>(key: string, data: T) {
 // ------------------- EXPENSES & LOTS -------------------
 
 export async function fetchExpenses(): Promise<Expense[]> {
+  let list: Expense[] | null = null;
+
   // If in browser, fetch through server API route (bypasses RLS using supabaseAdmin)
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch('/api/expenses');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) return data;
+        if (Array.isArray(data)) list = data as Expense[];
       }
     } catch (e) {
       console.warn('API /api/expenses error, falling back:', e);
@@ -58,45 +61,69 @@ export async function fetchExpenses(): Promise<Expense[]> {
   }
 
   // Fallback to direct client supabase if configured
-  if (isSupabaseConfigured && supabase) {
+  if (list === null && isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase
         .from('expenses')
         .select('*')
         .order('expense_date', { ascending: false });
-      if (!error && data) return data as Expense[];
+      if (!error && data) list = data as Expense[];
     } catch (e) {
       console.warn('Supabase fetch expenses error:', e);
     }
   }
-  return getLocal<Expense[]>(LS_EXPENSES, []);
+
+  const localList = getLocal<Expense[]>(LS_EXPENSES, []);
+  if (list !== null) {
+    const offlineOnly = localList.filter((e) => e.id.startsWith('exp_'));
+    const merged = [...offlineOnly, ...list];
+    if (typeof window !== 'undefined') {
+      setLocal(LS_EXPENSES, merged);
+    }
+    return merged;
+  }
+
+  return localList;
 }
 
 export async function fetchStockLots(): Promise<StockLot[]> {
+  let list: StockLot[] | null = null;
+
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch('/api/lots');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) return data;
+        if (Array.isArray(data)) list = data as StockLot[];
       }
     } catch (e) {
       console.warn('API /api/lots error, falling back:', e);
     }
   }
 
-  if (isSupabaseConfigured && supabase) {
+  if (list === null && isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase
         .from('stock_lots')
         .select('*')
         .order('created_at', { ascending: false });
-      if (!error && data) return data as StockLot[];
+      if (!error && data) list = data as StockLot[];
     } catch (e) {
       console.warn('Supabase fetch stock_lots error:', e);
     }
   }
-  return getLocal<StockLot[]>(LS_LOTS, []);
+
+  const localList = getLocal<StockLot[]>(LS_LOTS, []);
+  if (list !== null) {
+    const offlineOnly = localList.filter((l) => l.id.startsWith('lot_'));
+    const merged = [...offlineOnly, ...list];
+    if (typeof window !== 'undefined') {
+      setLocal(LS_LOTS, merged);
+    }
+    return merged;
+  }
+
+  return localList;
 }
 
 export interface CreateExpenseParams {
@@ -229,7 +256,7 @@ export function normalizeLegacyProduct(p: Product): Product {
 }
 
 export async function fetchProducts(): Promise<Product[]> {
-  let list: Product[] = [];
+  let list: Product[] | null = null;
 
   // If in browser, fetch through server API route (bypasses RLS with supabaseAdmin)
   if (typeof window !== 'undefined') {
@@ -237,14 +264,14 @@ export async function fetchProducts(): Promise<Product[]> {
       const res = await fetch('/api/products');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) list = data;
+        if (Array.isArray(data)) list = data as Product[];
       }
     } catch (e) {
       console.warn('API /api/products error, falling back:', e);
     }
   }
 
-  if (list.length === 0 && isSupabaseConfigured && supabase) {
+  if (list === null && isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase
         .from('products')
@@ -256,15 +283,32 @@ export async function fetchProducts(): Promise<Product[]> {
     }
   }
 
-  if (list.length === 0) {
-    list = getLocal<Product[]>(LS_PRODUCTS, []);
+  const localProds = getLocal<Product[]>(LS_PRODUCTS, []);
+  if (list !== null) {
+    const pendingIds = new Set(getLocal<string[]>(LS_PENDING_PRODUCTS, []));
+    const localMap = new Map(localProds.map((p) => [p.id, p]));
+    const offlineNew = localProds.filter((p) => p.id.startsWith('prod_') || pendingIds.has(p.id));
+    const offlineNewIds = new Set(offlineNew.map((p) => p.id));
+
+    const mergedRemote = list.map((remote) => {
+      if (pendingIds.has(remote.id) && localMap.has(remote.id)) {
+        return localMap.get(remote.id)!;
+      }
+      return remote;
+    });
+    const combined = [
+      ...offlineNew.filter((p) => !mergedRemote.some((r) => r.id === p.id) || offlineNewIds.has(p.id)),
+      ...mergedRemote.filter((r) => !offlineNewIds.has(r.id)),
+    ];
+
+    const normalized = combined.map(normalizeLegacyProduct);
+    if (typeof window !== 'undefined') {
+      setLocal(LS_PRODUCTS, normalized);
+    }
+    return normalized;
   }
 
-  const normalized = list.map(normalizeLegacyProduct);
-  if (typeof window !== 'undefined') {
-    setLocal(LS_PRODUCTS, normalized);
-  }
-  return normalized;
+  return localProds.map(normalizeLegacyProduct);
 }
 
 export async function createProduct(
@@ -315,6 +359,11 @@ export async function createProduct(
   const currentProds = getLocal<Product[]>(LS_PRODUCTS, []);
   setLocal(LS_PRODUCTS, [newProduct, ...currentProds]);
 
+  const pendingIds = getLocal<string[]>(LS_PENDING_PRODUCTS, []);
+  if (!pendingIds.includes(prodId)) {
+    setLocal(LS_PENDING_PRODUCTS, [prodId, ...pendingIds]);
+  }
+
   const currentMovs = getLocal<StockMovement[]>(LS_MOVEMENTS, []);
   setLocal(LS_MOVEMENTS, [initialMovement, ...currentMovs]);
 
@@ -353,6 +402,11 @@ export async function updateProductStatus(
     p.updated_at = new Date().toISOString();
     prods[idx] = p;
     setLocal(LS_PRODUCTS, prods);
+
+    const pendingIds = getLocal<string[]>(LS_PENDING_PRODUCTS, []);
+    if (!pendingIds.includes(id)) {
+      setLocal(LS_PENDING_PRODUCTS, [id, ...pendingIds]);
+    }
 
     if (isSold) {
       const movs = getLocal<StockMovement[]>(LS_MOVEMENTS, []);
