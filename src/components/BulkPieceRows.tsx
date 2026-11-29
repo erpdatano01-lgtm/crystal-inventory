@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import DimensionInputs from './DimensionInputs';
 
 export interface BulkPieceInput {
   sku?: string;
@@ -111,8 +112,6 @@ export default function BulkPieceRows({
   hasInvalidOrDupSku,
   onChangePiece,
 }: BulkPieceRowsProps) {
-  const sizePlaceholder = getShapeSizePlaceholder(stoneShape);
-
   return (
     <div className="space-y-2.5 pt-1">
       {rows.map((row, idx) => {
@@ -169,8 +168,8 @@ export default function BulkPieceRows({
               )}
             </div>
 
-            {/* Weight + Size + Prices Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {/* Physical Specs: Weight + Multi-Box Dimensions */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
               <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                   น้ำหนัก (g)
@@ -190,24 +189,19 @@ export default function BulkPieceRows({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                  ไซส์ (cm)
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder={sizePlaceholder}
-                    value={row.dimensions}
-                    onChange={(e) => onChangePiece(idx, { dimensions: e.target.value })}
-                    className="w-full h-9 pl-2.5 pr-7 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none text-xs sm:text-sm font-semibold"
-                  />
-                  <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold pointer-events-none">
-                    cm
-                  </span>
-                </div>
+              <div className="sm:col-span-2">
+                <DimensionInputs
+                  compact
+                  label="ไซส์ (cm)"
+                  value={row.dimensions}
+                  onChange={(val) => onChangePiece(idx, { dimensions: val })}
+                  stoneShape={stoneShape}
+                />
               </div>
+            </div>
 
+            {/* Prices Grid */}
+            <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                   ราคาทุน (฿)
@@ -243,7 +237,7 @@ export default function BulkPieceRows({
                 />
               </div>
 
-              <div className="col-span-2 sm:col-span-1">
+              <div>
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                   ราคาต่ำสุด (฿)
                 </label>
