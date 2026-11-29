@@ -61,6 +61,10 @@ import {
 import GoogleSheetsModal from '@/components/GoogleSheetsModal';
 import BarcodePrintModal from '@/components/BarcodePrintModal';
 import DimensionInputs from '@/components/DimensionInputs';
+import BulkPieceRows, {
+  BulkPieceInput,
+  resolveBulkPieceRows,
+} from '@/components/BulkPieceRows';
 import ImageUploader from '@/components/ImageUploader';
 import VideoUploader from '@/components/VideoUploader';
 import StoneTypeCombobox from '@/components/StoneTypeCombobox';
@@ -148,8 +152,7 @@ export default function ProductsPage() {
   const [editShape, setEditShape] = useState<string>('Sphere');
   const [editNameManuallyEdited, setEditNameManuallyEdited] = useState<boolean>(false);
   const [editBulkWeightMode, setEditBulkWeightMode] = useState<'EQUAL' | 'DIFFERENT'>('EQUAL');
-  const [editBulkWeights, setEditBulkWeights] = useState<Record<number, string>>({});
-  const [editBulkSkusOverride, setEditBulkSkusOverride] = useState<Record<number, string>>({});
+  const [editBulkPieces, setEditBulkPieces] = useState<Record<number, BulkPieceInput>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [stones, setStones] = useState<StoneTypeItem[]>([]);
   const [shapes, setShapes] = useState<StoneShapeItem[]>([]);
@@ -287,8 +290,15 @@ export default function ProductsPage() {
     setEditShape(detectedShape);
     setEditNameManuallyEdited(isManualName);
     setEditBulkWeightMode('EQUAL');
-    setEditBulkWeights(product.weight_grams ? { 0: String(product.weight_grams) } : {});
-    setEditBulkSkusOverride({});
+    setEditBulkPieces({
+      0: {
+        weight: product.weight_grams != null ? String(product.weight_grams) : '',
+        dimensions: product.dimensions || '',
+        costPrice: product.cost_price ? String(product.cost_price) : '',
+        sellingPrice: product.selling_price ? String(product.selling_price) : '',
+        minPrice: product.min_price != null ? String(product.min_price) : '',
+      },
+    });
     setEditForm({
       sku: autoSku,
       lot_id: product.lot_id,
@@ -331,7 +341,14 @@ export default function ProductsPage() {
     if (updates.shape !== undefined) {
       setEditShape(nextShape);
     }
-    setEditBulkSkusOverride({});
+    setEditBulkPieces((prev) => {
+      const next: Record<number, BulkPieceInput> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const { sku: _s, ...rest } = v;
+        next[Number(k)] = rest;
+      }
+      return next;
+    });
 
     const nextSku = nextFreebie
       ? generateGiftSku(editOtherSkus, {
@@ -394,34 +411,21 @@ export default function ProductsPage() {
     [editForm.sku, editBulkCount, editOtherSkus]
   );
 
-  const editBulkSkus = useMemo(
+  const editBulkResolved = useMemo(
     () =>
-      editBulkAutoSkus.map((autoSku, idx) =>
-        editBulkSkusOverride[idx] !== undefined ? editBulkSkusOverride[idx] : autoSku
+      resolveBulkPieceRows(
+        editBulkCount,
+        editBulkAutoSkus,
+        editBulkPieces,
+        editOtherSkus,
+        Boolean(editForm.is_freebie)
       ),
-    [editBulkAutoSkus, editBulkSkusOverride]
+    [editBulkCount, editBulkAutoSkus, editBulkPieces, editOtherSkus, editForm.is_freebie]
   );
 
-  const editBulkHasInvalidOrDupSku = useMemo(() => {
-    if (!isEditSplitByWeight) return false;
-    const seen = new Set<string>();
-    const existingSet = new Set(editOtherSkus.map((s) => s.trim().toUpperCase()));
-    for (const s of editBulkSkus) {
-      const clean = s.trim().toUpperCase();
-      if (!clean || seen.has(clean) || existingSet.has(clean)) return true;
-      seen.add(clean);
-    }
-    return false;
-  }, [isEditSplitByWeight, editBulkSkus, editOtherSkus]);
-
-  const editBulkTotalWeight = useMemo(() => {
-    if (!isEditSplitByWeight) return 0;
-    let total = 0;
-    for (let i = 0; i < editBulkCount; i++) {
-      total += parseFloat(editBulkWeights[i] || '0') || 0;
-    }
-    return total;
-  }, [isEditSplitByWeight, editBulkCount, editBulkWeights]);
+  const editBulkSkus = editBulkResolved.rows.map((r) => r.sku);
+  const editBulkHasInvalidOrDupSku = isEditSplitByWeight && editBulkResolved.hasInvalidOrDupSku;
+  const editBulkTotalWeight = editBulkResolved.totalWeight;
 
   const handleEditSave = async (overrideStatus?: ProductStatus) => {
     if (!editingProduct) return;
@@ -448,14 +452,19 @@ export default function ProductsPage() {
       const finalStatus = overrideStatus || editForm.status || 'AVAILABLE';
 
       if (isEditSplitByWeight) {
-        const firstSku = editBulkSkus[0].trim().toUpperCase();
-        const firstWeight = editBulkWeights[0] ? parseFloat(editBulkWeights[0]) : null;
+        const firstRow = editBulkResolved.rows[0];
+        const firstSku = firstRow.sku.trim().toUpperCase();
+        const isGift = Boolean(editForm.is_freebie);
         const firstPayload = {
           ...editForm,
           sku: firstSku,
           item_type: 'UNIQUE' as const,
           qty_on_hand: 1,
-          weight_grams: firstWeight,
+          weight_grams: firstRow.weight ? parseFloat(firstRow.weight) : null,
+          dimensions: firstRow.dimensions.trim() || null,
+          cost_price: parseFloat(firstRow.costPrice) || 0,
+          selling_price: isGift ? 0 : parseFloat(firstRow.sellingPrice) || 0,
+          min_price: isGift ? 0 : firstRow.minPrice ? parseFloat(firstRow.minPrice) : null,
           status: finalStatus,
         };
 
@@ -471,22 +480,22 @@ export default function ProductsPage() {
         await res.json();
 
         const extraCreated: Product[] = [];
-        for (let i = 1; i < editBulkCount; i++) {
-          const pieceSku = editBulkSkus[i].trim().toUpperCase();
-          const pieceWeight = editBulkWeights[i] ? parseFloat(editBulkWeights[i]) : null;
+        for (let i = 1; i < editBulkResolved.rows.length; i++) {
+          const row = editBulkResolved.rows[i];
+          const pieceSku = row.sku.trim().toUpperCase();
           const created = await createProduct({
             sku: pieceSku,
             lot_id: editForm.lot_id || null,
             name: (editForm.name || editingProduct.name).trim(),
             stone_type: editForm.stone_type || editingProduct.stone_type,
             item_type: 'UNIQUE',
-            is_freebie: Boolean(editForm.is_freebie),
-            weight_grams: pieceWeight,
-            dimensions: editForm.dimensions || null,
+            is_freebie: isGift,
+            weight_grams: row.weight ? parseFloat(row.weight) : null,
+            dimensions: row.dimensions.trim() || null,
             grade_origin: editForm.grade_origin || null,
-            cost_price: Number(editForm.cost_price) || 0,
-            selling_price: editForm.is_freebie ? 0 : Number(editForm.selling_price) || 0,
-            min_price: editForm.is_freebie ? 0 : editForm.min_price ?? null,
+            cost_price: parseFloat(row.costPrice) || 0,
+            selling_price: isGift ? 0 : parseFloat(row.sellingPrice) || 0,
+            min_price: isGift ? 0 : row.minPrice ? parseFloat(row.minPrice) : null,
             qty_on_hand: 1,
             status: finalStatus,
             r2_thumbnail_url: editForm.r2_thumbnail_url || null,
@@ -2121,10 +2130,10 @@ export default function ProductsPage() {
                         <div>
                           <div className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
                             <Scale className="w-4 h-4 text-purple-600" />
-                            น้ำหนักแต่ละชิ้นเท่ากันหรือไม่เท่ากัน?
+                            น้ำหนัก / ไซส์ / ราคา แต่ละชิ้นเท่ากันหรือไม่?
                           </div>
                           <p className="text-[11px] text-slate-600 mt-0.5">
-                            ถ้าน้ำหนักไม่เท่ากัน ระบบจะสร้างรหัส SKU แยกให้ไม่ซ้ำกันตามจำนวน ({editBulkCount} ชิ้น)
+                            ถ้าไม่เท่ากัน ระบบจะสร้างรหัส SKU แยกให้และกรอก น้ำหนัก ไซส์ ราคา แยกเป็นรายชิ้น ({editBulkCount} ชิ้น)
                           </p>
                         </div>
 
@@ -2158,7 +2167,7 @@ export default function ProductsPage() {
                                   : 'text-slate-600 hover:text-slate-900'
                               }`}
                             >
-                              น้ำหนักเท่ากัน
+                              เท่ากันทุกชิ้น
                             </button>
                             <button
                               type="button"
@@ -2168,6 +2177,29 @@ export default function ProductsPage() {
                                   ...f,
                                   qty_on_hand: Math.max(2, Number(f.qty_on_hand) || 1),
                                 }));
+                                setEditBulkPieces((prev) => ({
+                                  ...prev,
+                                  0: {
+                                    weight:
+                                      prev[0]?.weight ??
+                                      (editForm.weight_grams != null
+                                        ? String(editForm.weight_grams)
+                                        : ''),
+                                    dimensions: prev[0]?.dimensions ?? (editForm.dimensions || ''),
+                                    costPrice:
+                                      prev[0]?.costPrice ??
+                                      (editForm.cost_price ? String(editForm.cost_price) : ''),
+                                    sellingPrice:
+                                      prev[0]?.sellingPrice ??
+                                      (editForm.selling_price
+                                        ? String(editForm.selling_price)
+                                        : ''),
+                                    minPrice:
+                                      prev[0]?.minPrice ??
+                                      (editForm.min_price != null ? String(editForm.min_price) : ''),
+                                    ...(prev[0]?.sku !== undefined ? { sku: prev[0].sku } : {}),
+                                  },
+                                }));
                               }}
                               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                                 editBulkWeightMode === 'DIFFERENT'
@@ -2175,99 +2207,40 @@ export default function ProductsPage() {
                                   : 'text-slate-600 hover:text-slate-900'
                               }`}
                             >
-                              น้ำหนักไม่เท่ากัน
+                              ไม่เท่ากัน (แยกชิ้น)
                             </button>
                           </div>
                         </div>
                       </div>
 
                       {isEditSplitByWeight && (
-                        <div className="space-y-2 pt-1">
-                          <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-                            <span>รหัส SKU ที่สร้างให้อัตโนมัติ (ไม่ซ้ำ)</span>
-                            <span>น้ำหนักต่อชิ้น (กรัม)</span>
-                          </div>
-                          {Array.from({ length: editBulkCount }).map((_, idx) => {
-                            const rowSku = editBulkSkus[idx] || '';
-                            const cleanRowSku = rowSku.trim().toUpperCase();
-                            const isDupWithExisting = editOtherSkus.some(
-                              (s) => s.trim().toUpperCase() === cleanRowSku
-                            );
-                            const isDupInList =
-                              cleanRowSku !== '' &&
-                              editBulkSkus.findIndex(
-                                (s) => s.trim().toUpperCase() === cleanRowSku
-                              ) !== idx;
-                            const isRowBad = !cleanRowSku || isDupWithExisting || isDupInList;
-
-                            return (
-                              <div
-                                key={idx}
-                                className="flex items-center gap-2 bg-white p-2 rounded-xl border border-purple-200 shadow-2xs"
-                              >
-                                <span className="text-[11px] font-bold text-slate-400 w-6 text-center shrink-0">
-                                  #{idx + 1}
-                                </span>
-                                <input
-                                  type="text"
-                                  value={rowSku}
-                                  onChange={(e) =>
-                                    setEditBulkSkusOverride((prev) => ({
-                                      ...prev,
-                                      [idx]: e.target.value.toUpperCase(),
-                                    }))
-                                  }
-                                  aria-label={`รหัส SKU ชิ้นที่ ${idx + 1}`}
-                                  className={`w-36 sm:w-44 shrink-0 h-10 px-2.5 rounded-lg font-mono text-xs sm:text-sm font-black outline-none transition ${
-                                    isRowBad
-                                      ? 'border-2 border-rose-500 bg-rose-50 text-rose-800'
-                                      : 'border border-purple-200 bg-purple-50/70 text-purple-900 focus:bg-white focus:ring-2 focus:ring-purple-500'
-                                  }`}
-                                />
-                                <div className="relative flex-1">
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    placeholder={`ใส่น้ำหนักชิ้นที่ ${idx + 1} (g)`}
-                                    value={editBulkWeights[idx] || ''}
-                                    onChange={(e) =>
-                                      setEditBulkWeights((prev) => ({
-                                        ...prev,
-                                        [idx]: e.target.value,
-                                      }))
-                                    }
-                                    className="w-full h-10 pl-3 pr-8 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none text-sm font-semibold"
-                                  />
-                                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-semibold pointer-events-none">
-                                    g
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-purple-900 font-semibold px-1">
-                            <span>
-                              ✓ จะแยกบันทึกเป็น {editBulkCount} ชิ้น ({editBulkSkus[0]} –{' '}
-                              {editBulkSkus[editBulkCount - 1]})
-                            </span>
-                            {editBulkHasInvalidOrDupSku && (
-                              <span className="text-rose-600 font-bold">
-                                ⚠️ มีรหัส SKU ซ้ำหรือว่างอยู่ กรุณาแก้ไข
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                        <BulkPieceRows
+                          rows={editBulkResolved.rows}
+                          stoneShape={editShape}
+                          isFreebie={Boolean(editForm.is_freebie)}
+                          totalWeight={editBulkTotalWeight}
+                          totalCost={editBulkResolved.totalCost}
+                          totalSelling={editBulkResolved.totalSelling}
+                          hasInvalidOrDupSku={editBulkHasInvalidOrDupSku}
+                          onChangePiece={(idx, patch) =>
+                            setEditBulkPieces((prev) => ({
+                              ...prev,
+                              [idx]: { ...(prev[idx] || {}), ...patch },
+                            }))
+                          }
+                        />
                       )}
                     </div>
                   )}
-                  <div className="sm:col-span-2">
-                    <DimensionInputs
-                      value={editForm.dimensions || ''}
-                      onChange={(val) => setEditForm((f) => ({ ...f, dimensions: val }))}
-                      stoneShape={editShape}
-                    />
-                  </div>
+                  {!isEditSplitByWeight && (
+                    <div className="sm:col-span-2">
+                      <DimensionInputs
+                        value={editForm.dimensions || ''}
+                        onChange={(val) => setEditForm((f) => ({ ...f, dimensions: val }))}
+                        stoneShape={editShape}
+                      />
+                    </div>
+                  )}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-semibold text-slate-600">เกรด / แหล่งที่มา</label>
@@ -2342,6 +2315,29 @@ export default function ProductsPage() {
                       ))}
                     </select>
                   </div>
+                  {isEditSplitByWeight ? (
+                    <div className="sm:col-span-2 p-3.5 bg-purple-50/60 border border-purple-200 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-purple-950 block">
+                          แยกกรอก น้ำหนัก • ไซส์ • ราคา รายชิ้นไว้ด้านบนแล้ว
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          ทั้งหมด {editBulkCount} รหัส • นน.รวม {editBulkTotalWeight.toLocaleString()} g
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-800">
+                          ทุนรวม ฿{editBulkResolved.totalCost.toLocaleString()}
+                        </span>
+                        {!editForm.is_freebie && (
+                          <span className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-900">
+                            ขายรวม ฿{editBulkResolved.totalSelling.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-semibold text-slate-600">ราคาทุน (฿)</label>
@@ -2415,6 +2411,8 @@ export default function ProductsPage() {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 font-bold disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
+                    </>
+                  )}
                   {/* Media: Image & Video from device */}
                   <div className="sm:col-span-2 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
                     <ImageUploader

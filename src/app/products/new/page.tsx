@@ -6,6 +6,10 @@ import Navbar from '@/components/Navbar';
 import ImageUploader from '@/components/ImageUploader';
 import VideoUploader from '@/components/VideoUploader';
 import DimensionInputs from '@/components/DimensionInputs';
+import BulkPieceRows, {
+  BulkPieceInput,
+  resolveBulkPieceRows,
+} from '@/components/BulkPieceRows';
 import {
   fetchStockLots,
   fetchProducts,
@@ -88,8 +92,7 @@ export default function NewProductPage() {
   const [nameEditedManually, setNameEditedManually] = useState<boolean>(false);
   const [itemType, setItemType] = useState<ItemType>('UNIQUE');
   const [bulkWeightMode, setBulkWeightMode] = useState<'EQUAL' | 'DIFFERENT'>('EQUAL');
-  const [bulkWeights, setBulkWeights] = useState<Record<number, string>>({});
-  const [bulkSkusOverride, setBulkSkusOverride] = useState<Record<number, string>>({});
+  const [bulkPieces, setBulkPieces] = useState<Record<number, BulkPieceInput>>({});
   const [weightGrams, setWeightGrams] = useState<string>('');
   const [dimensions, setDimensions] = useState<string>('');
   const [gradeOrigin, setGradeOrigin] = useState<string>('');
@@ -316,8 +319,20 @@ export default function NewProductPage() {
     setSku(newSku);
   };
 
+  const clearBulkPieceSkuOverrides = () => {
+    setBulkPieces((prev) => {
+      const next: Record<number, BulkPieceInput> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const { sku: _s, ...rest } = v;
+        next[Number(k)] = rest;
+      }
+      return next;
+    });
+  };
+
   const handleModeChange = (freebieMode: boolean) => {
     setIsFreebie(freebieMode);
+    clearBulkPieceSkuOverrides();
     if (freebieMode) {
       setSellingPrice('0');
       setMinPrice('0');
@@ -389,7 +404,7 @@ export default function NewProductPage() {
         })
       : generateSmartSku(stoneType, existingSkus, newShape, shapes, stones);
     setSku(newSku);
-    setBulkSkusOverride({});
+    clearBulkPieceSkuOverrides();
 
     if (!nameEditedManually) {
       setName(buildAutoProductName(stoneType, newShape, isFreebie));
@@ -418,7 +433,7 @@ export default function NewProductPage() {
         })
       : generateSmartSku(newType, existingSkus, stoneShape, shapes, stones);
     setSku(newSku);
-    setBulkSkusOverride({});
+    clearBulkPieceSkuOverrides();
 
     if (!nameEditedManually) {
       setName(buildAutoProductName(newType, stoneShape, isFreebie));
@@ -473,34 +488,14 @@ export default function NewProductPage() {
     [sku, bulkCount, existingSkus]
   );
 
-  const bulkSkus = useMemo(
-    () =>
-      bulkAutoSkus.map((autoSku, idx) =>
-        bulkSkusOverride[idx] !== undefined ? bulkSkusOverride[idx] : autoSku
-      ),
-    [bulkAutoSkus, bulkSkusOverride]
+  const bulkResolved = useMemo(
+    () => resolveBulkPieceRows(bulkCount, bulkAutoSkus, bulkPieces, existingSkus, isFreebie),
+    [bulkCount, bulkAutoSkus, bulkPieces, existingSkus, isFreebie]
   );
 
-  const bulkHasInvalidOrDupSku = useMemo(() => {
-    if (!isSplitByWeight) return false;
-    const seen = new Set<string>();
-    const existingSet = new Set(existingSkus.map((s) => s.trim().toUpperCase()));
-    for (const s of bulkSkus) {
-      const clean = s.trim().toUpperCase();
-      if (!clean || seen.has(clean) || existingSet.has(clean)) return true;
-      seen.add(clean);
-    }
-    return false;
-  }, [isSplitByWeight, bulkSkus, existingSkus]);
-
-  const bulkTotalWeight = useMemo(() => {
-    if (!isSplitByWeight) return 0;
-    let total = 0;
-    for (let i = 0; i < bulkCount; i++) {
-      total += parseFloat(bulkWeights[i] || '0') || 0;
-    }
-    return total;
-  }, [isSplitByWeight, bulkCount, bulkWeights]);
+  const bulkSkus = bulkResolved.rows.map((r) => r.sku);
+  const bulkHasInvalidOrDupSku = isSplitByWeight && bulkResolved.hasInvalidOrDupSku;
+  const bulkTotalWeight = bulkResolved.totalWeight;
 
   // Compute sequential DRAFT-YYMM-NNN SKUs without colliding with existingSkus
   const draftSkusPreview = useMemo(() => {
@@ -629,14 +624,24 @@ export default function NewProductPage() {
       };
 
       if (isSplitByWeight) {
-        for (let i = 0; i < bulkCount; i++) {
-          const pieceSku = bulkSkus[i].trim().toUpperCase();
-          const pieceWeight = bulkWeights[i] ? parseFloat(bulkWeights[i]) : null;
+        for (let i = 0; i < bulkResolved.rows.length; i++) {
+          const row = bulkResolved.rows[i];
+          const pieceSku = row.sku.trim().toUpperCase();
+          const pieceWeight = row.weight ? parseFloat(row.weight) : null;
+          const pieceCost =
+            isFreebie && costZeroFromLot && lotId ? 0 : parseFloat(row.costPrice) || 0;
+          const pieceSelling = isFreebie ? 0 : parseFloat(row.sellingPrice) || 0;
+          const pieceMin = isFreebie ? 0 : row.minPrice ? parseFloat(row.minPrice) : null;
+
           await createProduct({
             ...basePayload,
             sku: pieceSku,
             item_type: 'UNIQUE',
             weight_grams: pieceWeight,
+            dimensions: row.dimensions.trim() || null,
+            cost_price: pieceCost,
+            selling_price: pieceSelling,
+            min_price: pieceMin,
             qty_on_hand: 1,
           });
         }
@@ -1426,26 +1431,28 @@ export default function NewProductPage() {
                 </div>
               )}
 
-              <div>
-                <DimensionInputs
-                  value={dimensions}
-                  onChange={setDimensions}
-                  stoneShape={stoneShape}
-                />
-              </div>
+              {!isSplitByWeight && (
+                <div>
+                  <DimensionInputs
+                    value={dimensions}
+                    onChange={setDimensions}
+                    stoneShape={stoneShape}
+                  />
+                </div>
+              )}
             </div>
 
-            {/* BULK weight uniformity selector & per-piece weights */}
+            {/* BULK weight uniformity selector & per-piece specs */}
             {itemType === 'BULK' && (
               <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
                       <Scale className="w-4 h-4 text-purple-600" />
-                      น้ำหนักแต่ละชิ้นเท่ากันหรือไม่เท่ากัน?
+                      น้ำหนัก / ไซส์ / ราคา แต่ละชิ้นเท่ากันหรือไม่?
                     </div>
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      ถ้าน้ำหนักไม่เท่ากัน ระบบจะสร้างรหัส SKU แยกให้ไม่ซ้ำกันตามจำนวน ({bulkCount} ชิ้น)
+                      ถ้าไม่เท่ากัน ระบบจะสร้างรหัส SKU แยกให้และกรอก น้ำหนัก ไซส์ ราคา แยกเป็นรายชิ้น ({bulkCount} ชิ้น)
                     </p>
                   </div>
 
@@ -1476,13 +1483,24 @@ export default function NewProductPage() {
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        น้ำหนักเท่ากัน
+                        เท่ากันทุกชิ้น
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setBulkWeightMode('DIFFERENT');
                           if (qtyOnHand < 2) setQtyOnHand(2);
+                          setBulkPieces((prev) => ({
+                            ...prev,
+                            0: {
+                              weight: prev[0]?.weight ?? weightGrams,
+                              dimensions: prev[0]?.dimensions ?? dimensions,
+                              costPrice: prev[0]?.costPrice ?? costPrice,
+                              sellingPrice: prev[0]?.sellingPrice ?? sellingPrice,
+                              minPrice: prev[0]?.minPrice ?? minPrice,
+                              ...(prev[0]?.sku !== undefined ? { sku: prev[0].sku } : {}),
+                            },
+                          }));
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                           bulkWeightMode === 'DIFFERENT'
@@ -1490,86 +1508,28 @@ export default function NewProductPage() {
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        น้ำหนักไม่เท่ากัน
+                        ไม่เท่ากัน (แยกชิ้น)
                       </button>
                     </div>
                   </div>
                 </div>
 
                 {bulkWeightMode === 'DIFFERENT' && (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-                      <span>รหัส SKU ที่สร้างให้อัตโนมัติ (ไม่ซ้ำ)</span>
-                      <span>น้ำหนักต่อชิ้น (กรัม)</span>
-                    </div>
-                    {Array.from({ length: bulkCount }).map((_, idx) => {
-                      const rowSku = bulkSkus[idx] || '';
-                      const cleanRowSku = rowSku.trim().toUpperCase();
-                      const isDupWithExisting = existingSkus.some(
-                        (s) => s.trim().toUpperCase() === cleanRowSku
-                      );
-                      const isDupInList =
-                        cleanRowSku !== '' &&
-                        bulkSkus.findIndex((s) => s.trim().toUpperCase() === cleanRowSku) !== idx;
-                      const isRowBad = !cleanRowSku || isDupWithExisting || isDupInList;
-
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-2 bg-white p-2 rounded-xl border border-purple-200 shadow-2xs"
-                        >
-                          <span className="text-[11px] font-bold text-slate-400 w-6 text-center shrink-0">
-                            #{idx + 1}
-                          </span>
-                          <input
-                            type="text"
-                            value={rowSku}
-                            onChange={(e) =>
-                              setBulkSkusOverride((prev) => ({
-                                ...prev,
-                                [idx]: e.target.value.toUpperCase(),
-                              }))
-                            }
-                            aria-label={`รหัส SKU ชิ้นที่ ${idx + 1}`}
-                            className={`w-40 sm:w-48 shrink-0 h-10 px-3 rounded-lg font-mono text-xs sm:text-sm font-black outline-none transition ${
-                              isRowBad
-                                ? 'border-2 border-rose-500 bg-rose-50 text-rose-800'
-                                : 'border border-purple-200 bg-purple-50/70 text-purple-900 focus:bg-white focus:ring-2 focus:ring-purple-500'
-                            }`}
-                          />
-                          <div className="relative flex-1">
-                            <input
-                              type="number"
-                              step="0.01"
-                              placeholder={`ใส่น้ำหนักชิ้นที่ ${idx + 1} (เช่น 125.5)`}
-                              value={bulkWeights[idx] || ''}
-                              onChange={(e) =>
-                                setBulkWeights((prev) => ({
-                                  ...prev,
-                                  [idx]: e.target.value,
-                                }))
-                              }
-                              className="w-full h-10 pl-3 pr-9 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none text-sm font-semibold"
-                            />
-                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-semibold pointer-events-none">
-                              g
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-purple-900 font-semibold px-1">
-                      <span>
-                        ✓ จะสร้างทั้งหมด {bulkCount} รายการ ({bulkSkus[0]} – {bulkSkus[bulkCount - 1]})
-                      </span>
-                      {bulkHasInvalidOrDupSku && (
-                        <span className="text-rose-600 font-bold">
-                          ⚠️ มีรหัส SKU ซ้ำหรือว่างอยู่ กรุณาแก้ไข
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <BulkPieceRows
+                    rows={bulkResolved.rows}
+                    stoneShape={stoneShape}
+                    isFreebie={isFreebie}
+                    totalWeight={bulkTotalWeight}
+                    totalCost={bulkResolved.totalCost}
+                    totalSelling={bulkResolved.totalSelling}
+                    hasInvalidOrDupSku={bulkHasInvalidOrDupSku}
+                    onChangePiece={(idx, patch) =>
+                      setBulkPieces((prev) => ({
+                        ...prev,
+                        [idx]: { ...(prev[idx] || {}), ...patch },
+                      }))
+                    }
+                  />
                 )}
               </div>
             )}
@@ -1648,6 +1608,30 @@ export default function NewProductPage() {
               3. ราคาต้นทุน ราคาขาย และจำนวนสินค้า
             </span>
 
+            {isSplitByWeight ? (
+              <div className="p-4 bg-white border border-purple-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-bold text-purple-950">
+                    แยกกรอก น้ำหนัก • ไซส์ • ราคา รายชิ้นไว้ในหัวข้อที่ 2 แล้ว
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    สร้างทั้งหมด {bulkCount} รหัส ({bulkSkus[0]} – {bulkSkus[bulkCount - 1]}) • นน.รวม{' '}
+                    {bulkTotalWeight.toLocaleString()} g
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 font-bold">
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800">
+                    ทุนรวม ฿{bulkResolved.totalCost.toLocaleString()}
+                  </span>
+                  {!isFreebie && (
+                    <span className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-900">
+                      ขายรวม ฿{bulkResolved.totalSelling.toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-3.5">
               <div>
                 <div className="min-h-6 flex flex-wrap items-center justify-between gap-1 mb-1">
@@ -1778,6 +1762,8 @@ export default function NewProductPage() {
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
 
           {/* SECTION 4: MEDIA UPLOAD (DIRECT FROM DEVICE / CAMERA) */}
