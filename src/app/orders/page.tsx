@@ -843,19 +843,19 @@ export default function OrdersPage() {
     <div className="min-h-screen bg-[#fafafa] flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      <main className="flex-1 max-w-6xl mx-auto w-full px-5 sm:px-8 lg:px-10 py-8 space-y-6">
-        {/* Minimal Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+      <main className="flex-1 max-w-7xl mx-auto w-full px-5 sm:px-8 py-6 sm:py-8 space-y-5">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
               เปิดบิลขาย &amp; บัญชี
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-              ออกบิล ตัดสต็อก พิมพ์ใบเสร็จ และติดตามยอดขาย
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              ออกบิล ตัดสต็อก พิมพ์ใบปะหน้า ใบเสร็จ และติดตามกำไรสุทธิ
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+          <div className="flex items-center gap-2.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => {
@@ -865,276 +865,330 @@ export default function OrdersPage() {
                 setBatchShippingCostInput('');
                 setShowBatchTrackingModal(true);
               }}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200 font-medium text-xs transition"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
             >
-              <Truck className="w-4 h-4 text-zinc-400" />
+              <Truck className="w-4 h-4 text-slate-500" />
               <span>ยิงเลขพัสดุ</span>
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 setEditingOrder(null);
                 setOrderDate(new Date().toISOString().slice(0, 10));
                 setShowCreateModal(true);
               }}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
             >
               <PlusCircle className="w-4 h-4" />
-              <span>+ เปิดบิลขายใหม่</span>
+              <span>เปิดบิลขายใหม่</span>
             </button>
           </div>
         </div>
 
-        {/* Period / Monthly Filter Bar */}
-        <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            <span className="text-xs font-bold text-slate-500 px-1.5 shrink-0">ช่วงเวลาบัญชี:</span>
-            {[
-              { id: 'ALL', label: 'ทั้งหมด' },
-              { id: 'THIS_MONTH', label: 'เดือนนี้' },
-              { id: 'LAST_MONTH', label: 'เดือนที่แล้ว' },
-              { id: 'CUSTOM', label: 'กำหนดเอง' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPeriodMode(p.id as any)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${
-                  periodMode === p.id
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-          {periodMode === 'CUSTOM' && (
-            <div className="flex items-center gap-2 text-xs">
-              <input
-                type="date"
-                value={customStartDate}
-                onChange={(e) => setCustomStartDate(e.target.value)}
-                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold"
-              />
-              <span className="text-slate-400">ถึง</span>
-              <input
-                type="date"
-                value={customEndDate}
-                onChange={(e) => setCustomEndDate(e.target.value)}
-                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* FlowAccount P&L Accounting Summary Dashboard (5 Cards) */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-          {/* Card 1: Revenue */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-bold mb-2">
-              <span>1. ยอดขายรวม (Revenue)</span>
-              <div className="w-7 h-7 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-            </div>
-            <div>
-              <p className="text-xl sm:text-2xl font-black text-slate-900">
-                ฿{totalSalesRevenue.toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1">จาก {periodOrders.length} บิลขาย</p>
-            </div>
-          </div>
-
-          {/* Card 2: COGS */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-bold mb-2">
-              <span>2. ทุนหินที่ขาย (COGS)</span>
-              <div className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-                <Layers className="w-4 h-4" />
-              </div>
-            </div>
-            <div>
-              <p className="text-xl sm:text-2xl font-black text-amber-900">
-                ฿{totalCOGS.toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1">ต้นทุนจริงของหินที่ขาย</p>
-            </div>
-          </div>
-
-          {/* Card 3: Gross Profit */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-bold mb-2">
-              <span>3. กำไรขั้นต้น (Gross)</span>
-              <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4" />
-              </div>
-            </div>
-            <div>
-              <p className="text-xl sm:text-2xl font-black text-blue-900">
-                ฿{grossProfit.toLocaleString()}
-              </p>
-              <p className="text-[11px] text-blue-600 font-bold mt-1">Margin {grossMargin}%</p>
-            </div>
-          </div>
-
-          {/* Card 4: Operating Expenses & Damaged Loss */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs text-slate-500 font-bold mb-2">
-              <span>4. ค่าใช้จ่าย &amp; สูญเสีย</span>
-              <div className="w-7 h-7 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                <Receipt className="w-4 h-4" />
-              </div>
-            </div>
-            <div>
-              <p className="text-xl sm:text-2xl font-black text-rose-600">
-                -฿{(totalOperatingExpenses + periodDamagedLoss).toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-400 mt-1">
-                {periodDamagedLoss > 0
-                  ? `รายจ่าย ฿${totalOperatingExpenses.toLocaleString()} + แตก ${periodDamagedCount} ชิ้น (฿${periodDamagedLoss.toLocaleString()})`
-                  : 'ล็อตหิน/ส่ง/กล่อง/บูธ/Ads'}
-              </p>
-            </div>
-          </div>
-
-          {/* Card 5: Net Profit (Bottom line) */}
-          <div className="col-span-2 lg:col-span-1 p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-slate-900 to-purple-950 text-white shadow-md flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs text-purple-200 font-bold mb-2">
-              <span>5. กำไรสุทธิ (Net Profit)</span>
-              <div className="w-7 h-7 rounded-xl bg-white/20 text-white flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
-              </div>
-            </div>
-            <div>
-              <p
-                className={`text-xl sm:text-2xl font-black tracking-tight ${
-                  netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                ฿{netProfit.toLocaleString()}
-              </p>
-              <p className="text-[11px] text-purple-200/80 mt-1">
-                {netProfit >= 0 ? 'กำไรหลังหักค่าใช้จ่ายทั้งหมด' : 'ยอดติดลบรวมค่าล็อต'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Search & Channel Filters */}
-        <div className="bg-white p-4 rounded-3xl border border-slate-200/80 shadow-sm space-y-3">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="ค้นหาเลขที่บิล, ชื่อลูกค้า, หรือรหัส SKU..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 bg-slate-50 rounded-2xl text-base sm:text-sm border border-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 transition"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto">
-              <select
-                value={selectedChannel}
-                onChange={(e) => setSelectedChannel(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 focus:outline-none"
-              >
-                <option value="">ทุกช่องทางขาย</option>
-                {Object.entries(SALES_CHANNELS_CONFIG).map(([key, config]) => (
-                  <option key={key} value={key}>
-                    {config.label}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 focus:outline-none"
-              >
-                <option value="">ทุกสถานะบิล</option>
-                {Object.entries(ORDER_STATUS_CONFIG).map(([key, config]) => (
-                  <option key={key} value={key}>
-                    {config.label}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setSortOrder((prev) => (prev === 'DATE_DESC' ? 'DATE_ASC' : 'DATE_DESC'))
-                }
-                className="px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 flex items-center gap-1.5 shrink-0 transition"
-                title="สลับการเรียงลำดับตามวันที่บิล"
-              >
-                <Calendar className="w-3.5 h-3.5 text-purple-600" />
-                <span>{sortOrder === 'DATE_DESC' ? 'วันที่: ล่าสุด ↓' : 'วันที่: เก่าสุด ↑'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Orders List Table */}
-        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-purple-600" />
-              <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                รายการบิลขายทั้งหมด ({filteredOrders.length})
-              </h3>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        {/* Accounting Period & P&L Summary Strip */}
+        <section className="space-y-3" aria-label="สรุปผลประกอบการ">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start overflow-x-auto max-w-full">
               {[
-                { key: '', label: `ทั้งหมด (${orders.length})` },
-                { key: 'OPEN_BOX', label: `📦 เปิดกล่อง (${orders.filter((o) => o.status === 'OPEN_BOX').length})` },
-                { key: 'PENDING', label: `⏳ รอดำเนินการ (${orders.filter((o) => o.status === 'PENDING').length})` },
-                { key: 'PAID', label: `✅ ชำระแล้ว (${orders.filter((o) => o.status === 'PAID').length})` },
-                { key: 'SHIPPED', label: `🚚 จัดส่งแล้ว (${orders.filter((o) => o.status === 'SHIPPED').length})` },
-              ].map((tab) => (
+                { id: 'ALL', label: 'ทั้งหมด' },
+                { id: 'THIS_MONTH', label: 'เดือนนี้' },
+                { id: 'LAST_MONTH', label: 'เดือนที่แล้ว' },
+                { id: 'CUSTOM', label: 'กำหนดเอง' },
+              ].map((p) => (
                 <button
-                  key={tab.key || 'ALL'}
+                  key={p.id}
                   type="button"
-                  onClick={() => setSelectedStatus(tab.key)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${
-                    selectedStatus === tab.key
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  onClick={() => setPeriodMode(p.id as any)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
+                    periodMode === p.id
+                      ? 'bg-white text-slate-900 border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {tab.label}
+                  {p.label}
                 </button>
               ))}
+            </div>
+
+            {periodMode === 'CUSTOM' && (
+              <div className="flex items-center gap-2 text-xs">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium text-slate-700 tabular-nums focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+                <span className="text-slate-400">ถึง</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-medium text-slate-700 tabular-nums focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+            {/* Revenue */}
+            <div className="p-4 sm:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+                <span>ยอดขายรวม</span>
+                <ShoppingBag className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              </div>
+              <div className="mt-2.5">
+                <p className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                  ฿{totalSalesRevenue.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  จาก {periodOrders.length} บิลขาย
+                </p>
+              </div>
+            </div>
+
+            {/* COGS */}
+            <div className="p-4 sm:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+                <span>ทุนหิน &amp; แท่นที่ขาย</span>
+                <Layers className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              </div>
+              <div className="mt-2.5">
+                <p className="text-xl sm:text-2xl font-bold tracking-tight text-amber-700 tabular-nums">
+                  ฿{totalCOGS.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">ต้นทุนจริงรวมค่าส่ง</p>
+              </div>
+            </div>
+
+            {/* Gross Profit */}
+            <div className="p-4 sm:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+                <span>กำไรขั้นต้น (Gross)</span>
+                <TrendingUp className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              </div>
+              <div className="mt-2.5">
+                <p className="text-xl sm:text-2xl font-bold tracking-tight text-blue-700 tabular-nums">
+                  ฿{grossProfit.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-blue-600 font-semibold mt-0.5 tabular-nums">
+                  Margin {grossMargin}%
+                </p>
+              </div>
+            </div>
+
+            {/* Operating Expenses & Damaged Loss */}
+            <div className="p-4 sm:p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+                <span>ค่าใช้จ่าย &amp; สูญเสีย</span>
+                <Receipt className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              </div>
+              <div className="mt-2.5">
+                <p className="text-xl sm:text-2xl font-bold tracking-tight text-rose-600 tabular-nums">
+                  -฿{(totalOperatingExpenses + periodDamagedLoss).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                  {periodDamagedLoss > 0
+                    ? `รายจ่าย ฿${totalOperatingExpenses.toLocaleString()} + แตก ${periodDamagedCount} ชิ้น`
+                    : 'ล็อตหิน/ส่ง/กล่อง/บูธ/Ads'}
+                </p>
+              </div>
+            </div>
+
+            {/* Net Profit */}
+            <div className="col-span-2 lg:col-span-1 p-4 sm:p-5 bg-slate-900 text-white flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-300">
+                <span>กำไรสุทธิ (Net Profit)</span>
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              </div>
+              <div className="mt-2.5">
+                <p
+                  className={`text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
+                    netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  ฿{netProfit.toLocaleString()}
+                </p>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  {netProfit >= 0 ? 'หลังหักค่าใช้จ่ายทั้งหมด' : 'ยอดติดลบรวมค่าล็อต'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Orders Ledger Card */}
+        <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          {/* Toolbar: Title + Status Tabs + Search & Channel/Sort */}
+          <div className="p-4 sm:px-5 sm:py-4 border-b border-slate-200 space-y-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-slate-700 shrink-0" />
+                <h2 className="font-bold text-slate-900 text-sm sm:text-base">
+                  รายการบิลขาย
+                </h2>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-xs font-semibold tabular-nums">
+                  {filteredOrders.length}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
+                {[
+                  { key: '', label: 'ทั้งหมด', count: orders.length, dot: 'bg-slate-400' },
+                  {
+                    key: 'OPEN_BOX',
+                    label: 'เปิดกล่อง',
+                    count: orders.filter((o) => o.status === 'OPEN_BOX').length,
+                    dot: 'bg-indigo-500',
+                  },
+                  {
+                    key: 'PENDING',
+                    label: 'รอดำเนินการ',
+                    count: orders.filter((o) => o.status === 'PENDING').length,
+                    dot: 'bg-amber-500',
+                  },
+                  {
+                    key: 'PAID',
+                    label: 'ชำระแล้ว',
+                    count: orders.filter((o) => o.status === 'PAID').length,
+                    dot: 'bg-emerald-500',
+                  },
+                  {
+                    key: 'SHIPPED',
+                    label: 'จัดส่งแล้ว',
+                    count: orders.filter((o) => o.status === 'SHIPPED').length,
+                    dot: 'bg-blue-500',
+                  },
+                ].map((tab) => {
+                  const active = selectedStatus === tab.key;
+                  return (
+                    <button
+                      key={tab.key || 'ALL'}
+                      type="button"
+                      onClick={() => setSelectedStatus(tab.key)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          active ? 'bg-white' : tab.dot
+                        }`}
+                      />
+                      <span>{tab.label}</span>
+                      <span
+                        className={`tabular-nums text-[11px] ${
+                          active ? 'text-slate-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="ค้นหาเลขที่บิล, ชื่อลูกค้า, หรือรหัส SKU..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 bg-slate-50 rounded-xl text-sm border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={selectedChannel}
+                  onChange={(e) => setSelectedChannel(e.target.value)}
+                  aria-label="กรองตามช่องทางขาย"
+                  className="flex-1 sm:flex-initial px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  <option value="">ทุกช่องทางขาย</option>
+                  {Object.entries(SALES_CHANNELS_CONFIG).map(([key, config]) => (
+                    <option key={key} value={key}>
+                      {config.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSortOrder((prev) => (prev === 'DATE_DESC' ? 'DATE_ASC' : 'DATE_DESC'))
+                  }
+                  className="px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                  title="สลับการเรียงลำดับตามวันที่บิล"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-purple-600" />
+                  <span>{sortOrder === 'DATE_DESC' ? 'วันที่: ล่าสุด ↓' : 'วันที่: เก่าสุด ↑'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
           {loading ? (
-            <div className="p-12 text-center text-slate-400 space-y-2">
-              <div className="w-8 h-8 border-3 border-purple-600 border-t-transparent rounded-full animate-spin mx-auto" />
-              <p className="text-xs">กำลังโหลดรายการบิลขาย...</p>
+            <div className="divide-y divide-slate-100" aria-label="กำลังโหลดข้อมูล">
+              {[...Array(5)].map((_, idx) => (
+                <div key={idx} className="p-4 flex items-center justify-between gap-4 animate-pulse">
+                  <div className="space-y-2 w-36">
+                    <div className="h-4 bg-slate-200 rounded w-28" />
+                    <div className="h-3 bg-slate-100 rounded w-20" />
+                  </div>
+                  <div className="space-y-2 flex-1 max-w-xs">
+                    <div className="h-4 bg-slate-200 rounded w-36" />
+                    <div className="h-3 bg-slate-100 rounded w-24" />
+                  </div>
+                  <div className="h-4 bg-slate-200 rounded w-20 hidden md:block" />
+                  <div className="h-7 bg-slate-100 rounded-lg w-28" />
+                </div>
+              ))}
             </div>
           ) : filteredOrders.length === 0 ? (
-            <div className="p-12 text-center text-slate-400 space-y-3">
-              <ShoppingBag className="w-12 h-12 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">ยังไม่มีรายการบิลขาย</p>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                เมื่อขายสินค้าได้ ให้กดปุ่ม "+ เปิดบิลขายใหม่" ด้านบนเพื่อบันทึกและพิมพ์ใบเสร็จรับเงิน
-              </p>
+            <div className="p-12 text-center space-y-3">
+              <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                <ShoppingBag className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-800">ไม่พบรายการบิลขาย</p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  {searchQuery || selectedChannel || selectedStatus
+                    ? 'ลองล้างตัวกรองหรือคำค้นหาเพื่อดูรายการทั้งหมด'
+                    : 'กดปุ่ม "เปิดบิลขายใหม่" เพื่อบันทึกการขาย ตัดสต็อก และพิมพ์ใบเสร็จ'}
+                </p>
+              </div>
+              {(searchQuery || selectedChannel || selectedStatus) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedChannel('');
+                    setSelectedStatus('');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  ล้างตัวกรอง
+                </button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm">
-                <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                <thead className="bg-slate-50/90 text-slate-600 font-semibold text-xs border-b border-slate-200">
                   <tr>
-                    <th className="py-3 px-4">
+                    <th className="py-3 px-4 whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() =>
                           setSortOrder((prev) => (prev === 'DATE_DESC' ? 'DATE_ASC' : 'DATE_DESC'))
                         }
-                        className="inline-flex items-center gap-1 hover:text-purple-700 transition cursor-pointer"
+                        className="inline-flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer"
                       >
                         <span>เลขที่บิล &amp; วันที่</span>
                         <span className="text-[11px] text-purple-600">
@@ -1142,12 +1196,12 @@ export default function OrdersPage() {
                         </span>
                       </button>
                     </th>
-                    <th className="py-3 px-4">ชื่อลูกค้า & ช่องทาง</th>
+                    <th className="py-3 px-4 whitespace-nowrap">ลูกค้า &amp; ช่องทาง</th>
                     <th className="py-3 px-4">สินค้าในบิล</th>
-                    <th className="py-3 px-4 text-right">ยอดรวมสุทธิ</th>
-                    <th className="py-3 px-4 text-right">กำไรบิลนี้</th>
-                    <th className="py-3 px-4 text-center">สถานะ</th>
-                    <th className="py-3 px-4 text-right">จัดการ</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">ยอดสุทธิ</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">กำไร / ทุน</th>
+                    <th className="py-3 px-4 text-center whitespace-nowrap">สถานะ &amp; พัสดุ</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">จัดการ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1158,72 +1212,85 @@ export default function OrdersPage() {
                       ORDER_STATUS_CONFIG[ord.status] || ORDER_STATUS_CONFIG.PAID;
 
                     return (
-                      <tr key={ord.id} className="hover:bg-slate-50/70 transition">
-                        <td className="py-3.5 px-4">
-                          <p className="font-mono font-bold text-purple-700">{ord.order_no}</p>
-                          <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                            <Calendar className="w-3 h-3" />
+                      <tr key={ord.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                          <p className="font-mono font-semibold text-xs sm:text-sm text-purple-700">
+                            {ord.order_no}
+                          </p>
+                          <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-1 tabular-nums">
+                            <Calendar className="w-3 h-3 text-slate-400" />
                             <span>{ord.order_date}</span>
                           </p>
                         </td>
 
-                        <td className="py-3.5 px-4">
-                          <p className="font-bold text-slate-900">{ord.customer_name}</p>
+                        <td className="py-3.5 px-4 align-top">
+                          <p className="font-semibold text-slate-900 text-xs sm:text-sm">
+                            {ord.customer_name}
+                          </p>
                           <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border mt-0.5 ${channelConfig.badgeClass}`}
+                            className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border mt-1 ${channelConfig.badgeClass}`}
                           >
                             {channelConfig.label}
                           </span>
                         </td>
 
-                        <td className="py-3.5 px-4">
-                          <div className="space-y-1">
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="space-y-1 max-w-[260px]">
                             {ord.items.map((it, idx) => {
                               const isGift = Boolean(it.sku?.startsWith('GIFT'));
                               return (
                                 <div key={idx} className="flex items-center gap-1.5 text-xs">
-                                  <span className="font-mono text-purple-600 font-semibold">
+                                  <span className="font-mono text-purple-700 font-semibold shrink-0">
                                     {it.sku}
                                   </span>
                                   {isGift && (
-                                    <span className="text-[9px] bg-emerald-100 text-emerald-800 font-bold px-1 rounded">
-                                      ของแถม
+                                    <span className="text-[9px] bg-emerald-100 text-emerald-800 font-semibold px-1 rounded shrink-0">
+                                      แถม
                                     </span>
                                   )}
-                                  <span className="text-slate-700 truncate max-w-[140px]">
+                                  <span className="text-slate-600 truncate">
                                     {it.name}
                                   </span>
-                                  <span className="text-slate-400 font-medium">x{it.qty}</span>
+                                  <span className="text-slate-400 font-medium tabular-nums shrink-0">
+                                    ×{it.qty}
+                                  </span>
                                 </div>
                               );
                             })}
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-4 text-right">
-                          <p className="font-black text-slate-900 text-sm">
+                        <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                          <p className="font-bold text-slate-900 text-sm tabular-nums">
                             ฿{ord.total_amount.toLocaleString()}
                           </p>
-                          <p className="text-[10px] text-slate-400">
-                            วิธี: {ord.payment_method}
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {ord.payment_method}
                           </p>
                         </td>
 
-                        <td className="py-3.5 px-4 text-right">
-                          <span className="font-bold text-emerald-600">
-                            +฿{ord.profit.toLocaleString()}
-                          </span>
+                        <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                          <p
+                            className={`font-bold text-xs sm:text-sm tabular-nums ${
+                              ord.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {ord.profit >= 0 ? '+' : ''}฿{ord.profit.toLocaleString()}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                            ทุน ฿{(ord.total_cost || 0).toLocaleString()}
+                          </p>
                         </td>
 
-                        <td className="py-3.5 px-4 text-center">
+                        <td className="py-3.5 px-4 align-top text-center">
                           <div className="flex flex-col items-center gap-1.5">
-                            {/* FlowAccount-style inline status dropdown */}
                             <select
                               value={ord.status}
                               onChange={(e) =>
                                 handleQuickOrderStatusChange(ord, e.target.value as OrderStatus)
                               }
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer outline-none ${statusConfig.badgeClass}`}
+                              aria-label={`สถานะบิล ${ord.order_no}`}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${statusConfig.badgeClass}`}
                             >
                               {Object.entries(ORDER_STATUS_CONFIG).map(([k, cfg]) => (
                                 <option
@@ -1237,7 +1304,6 @@ export default function OrdersPage() {
                               ))}
                             </select>
 
-                            {/* Open Box Free-Shipping Progress & Actions */}
                             {ord.status === 'OPEN_BOX' && (() => {
                               const threshold = Number(ord.free_shipping_threshold) || 1500;
                               const currentTotal = Number(ord.total_amount) || 0;
@@ -1245,11 +1311,11 @@ export default function OrdersPage() {
                               const reached = currentTotal >= threshold;
                               return (
                                 <div className="w-44 p-2 rounded-xl bg-indigo-50/70 border border-indigo-200 text-left space-y-1.5">
-                                  <div className="flex items-center justify-between text-[10px] font-bold">
+                                  <div className="flex items-center justify-between text-[10px] font-semibold">
                                     <span className={reached ? 'text-emerald-700' : 'text-indigo-800'}>
-                                      {reached ? '🎉 ครบส่งฟรีแล้ว!' : `สะสม ${pct}%`}
+                                      {reached ? 'ครบส่งฟรีแล้ว' : `สะสม ${pct}%`}
                                     </span>
-                                    <span className="text-slate-600">
+                                    <span className="text-slate-600 tabular-nums">
                                       ฿{currentTotal.toLocaleString()}/{threshold.toLocaleString()}
                                     </span>
                                   </div>
@@ -1270,9 +1336,9 @@ export default function OrdersPage() {
                                         setBoxExtraNote('');
                                         setBoxExtraSearch('');
                                       }}
-                                      className="flex-1 py-1 px-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold transition"
+                                      className="flex-1 py-1 px-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold cursor-pointer transition-colors"
                                     >
-                                      + เพิ่มหินเข้ากล่อง
+                                      + เพิ่มเข้ากล่อง
                                     </button>
                                     <button
                                       type="button"
@@ -1280,7 +1346,7 @@ export default function OrdersPage() {
                                         await handleQuickOrderStatusChange(ord, 'PENDING');
                                         setSelectedLabelOrder({ ...ord, status: 'PENDING', is_open_box: false });
                                       }}
-                                      className="py-1 px-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition"
+                                      className="py-1 px-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold cursor-pointer transition-colors"
                                       title="ปิดกล่อง & เตรียมส่ง"
                                     >
                                       ปิดกล่อง
@@ -1290,7 +1356,6 @@ export default function OrdersPage() {
                               );
                             })()}
 
-                            {/* Flexible Tracking No Badge / Add Button */}
                             {ord.tracking_no ? (
                               <button
                                 type="button"
@@ -1301,14 +1366,14 @@ export default function OrdersPage() {
                                     ord.shipping_cost ? String(ord.shipping_cost) : ''
                                   );
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-mono text-[10px] font-bold transition"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-mono text-[10px] font-semibold cursor-pointer transition-colors"
                                 title="คลิกเพื่อแก้ไขเลขพัสดุและค่าส่งจริง"
                               >
                                 <Truck className="w-3 h-3 text-blue-600" />
                                 <span>{ord.tracking_no}</span>
                                 {Number(ord.shipping_cost) > 0 && (
-                                  <span className="text-zinc-500 font-sans font-medium">
-                                    · ค่าส่ง ฿{Number(ord.shipping_cost).toLocaleString()}
+                                  <span className="text-slate-500 font-sans font-medium tabular-nums">
+                                    · ฿{Number(ord.shipping_cost).toLocaleString()}
                                   </span>
                                 )}
                               </button>
@@ -1322,19 +1387,18 @@ export default function OrdersPage() {
                                     ord.shipping_cost ? String(ord.shipping_cost) : ''
                                   );
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-zinc-200 text-slate-600 border border-dashed border-slate-300 text-[10px] font-bold transition"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-600 border border-dashed border-slate-300 text-[10px] font-semibold cursor-pointer transition-colors"
                                 title="ใส่เลขพัสดุและค่าส่งจริง"
                               >
                                 <Truck className="w-3 h-3" />
-                                <span>+ ใส่เลขพัสดุ &amp; ค่าส่ง</span>
+                                <span>+ เลขพัสดุ</span>
                               </button>
                             )}
 
-                            {/* Packing Video Link if recorded */}
                             {ord.packing_video_url &&
                               (ord.packing_video_url.startsWith('blob:') ? (
                                 <span
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold"
                                   title="คลิปนี้อัดไว้ก่อนอัปเกรดระบบคลาวด์ (ไม่ได้อัปโหลดขึ้น R2)"
                                 >
                                   <Video className="w-3 h-3" />
@@ -1345,7 +1409,7 @@ export default function OrdersPage() {
                                   href={ord.packing_video_url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-semibold transition-colors"
                                   title="เปิดดูคลิปวิดีโอหลักฐานการแพ็กของบิลนี้"
                                 >
                                   <Video className="w-3 h-3" />
@@ -1355,100 +1419,100 @@ export default function OrdersPage() {
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                            {/* Print Shipping Label Button (QR + Barcode for Packing Station) */}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedLabelOrder(ord)}
-                              className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-bold transition"
-                              title="พิมพ์ใบปะหน้าซองพัสดุ (มี QR & Barcode สำหรับสแกนแพ็กของ)"
-                            >
-                              <QrCode className="w-3.5 h-3.5 text-amber-700" />
-                              <span>ใบปะหน้า</span>
-                            </button>
+                        <td className="py-3.5 px-4 align-top text-right">
+                          <div className="flex flex-col items-end gap-1.5">
+                            <div className="inline-flex items-center gap-1">
+                              {(ord.status === 'PENDING' || ord.status === 'WAITING_PAYMENT') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPaymentModal(ord)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                                  title="รับชำระเงิน & แนบสลิป"
+                                >
+                                  <CreditCard className="w-3.5 h-3.5" />
+                                  <span>ชำระเงิน</span>
+                                </button>
+                              )}
 
-                            {/* Go to Video Packing Station for this Order */}
-                            <Link
-                              href={`/packing?order_no=${encodeURIComponent(ord.order_no)}`}
-                              className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition"
-                              title="เปิดหน้าอัดคลิปแพ็กของสำหรับบิลนี้"
-                            >
-                              <Video className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>แพ็กของ</span>
-                            </Link>
-
-                            {/* Print Receipt Button */}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedPrintOrder(ord)}
-                              className="flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold transition"
-                              title="พิมพ์ใบเสร็จรับเงิน / บิลส่งของ"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>ใบเสร็จ</span>
-                            </button>
-
-                            {/* View Slip if uploaded */}
-                            {ord.slip_url && (
-                              <button
-                                onClick={() => setSelectedSlipUrl(ord.slip_url!)}
-                                className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-slate-100 rounded-xl transition"
-                                title="ดูสลิปโอนเงิน R2"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                            )}
-
-                            {/* Payment Button (Only when PENDING or WAITING_PAYMENT) */}
-                            {(ord.status === 'PENDING' || ord.status === 'WAITING_PAYMENT') && (
                               <button
                                 type="button"
-                                onClick={() => openPaymentModal(ord)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition"
-                                title="รับชำระเงิน & แนบสลิป"
+                                onClick={() => setSelectedLabelOrder(ord)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                                title="พิมพ์ใบปะหน้าซองพัสดุ (QR & Barcode)"
                               >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>ชำระเงิน</span>
+                                <QrCode className="w-3.5 h-3.5 text-amber-700" />
+                                <span>ปะหน้า</span>
                               </button>
-                            )}
 
-                            {/* Reset back to PENDING Button (When not PENDING) */}
-                            {ord.status !== 'PENDING' && (
+                              <Link
+                                href={`/packing?order_no=${encodeURIComponent(ord.order_no)}`}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold transition-colors"
+                                title="เปิดหน้าอัดคลิปแพ็กของสำหรับบิลนี้"
+                              >
+                                <Video className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>แพ็ก</span>
+                              </Link>
+
                               <button
                                 type="button"
-                                onClick={() => handleResetOrderToPending(ord)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 hover:border-amber-300 rounded-xl text-xs font-bold transition"
-                                title="รีเซ็ตข้อมูลชำระเงิน/จัดส่ง กลับไปเป็นสถานะรอดำเนินการ"
+                                onClick={() => setSelectedPrintOrder(ord)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                                title="พิมพ์ใบเสร็จรับเงิน / บิลส่งของ"
                               >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>รีเซ็ต</span>
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>ใบเสร็จ</span>
                               </button>
-                            )}
+                            </div>
 
-                            {/* Edit Order Button (Allowed when status is PENDING, OPEN_BOX, or WAITING_PAYMENT) */}
-                            {(ord.status === 'PENDING' ||
-                              ord.status === 'OPEN_BOX' ||
-                              ord.status === 'WAITING_PAYMENT') && (
+                            <div className="inline-flex items-center gap-1">
+                              {ord.slip_url && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedSlipUrl(ord.slip_url!)}
+                                  className="p-1.5 text-slate-500 hover:text-purple-700 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
+                                  title="ดูสลิปโอนเงิน R2"
+                                  aria-label="ดูสลิปโอนเงิน"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              {(ord.status === 'PENDING' ||
+                                ord.status === 'OPEN_BOX' ||
+                                ord.status === 'WAITING_PAYMENT') && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditOrderModal(ord)}
+                                  className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
+                                  title="แก้ไขบิล"
+                                  aria-label="แก้ไขบิล"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              {ord.status !== 'PENDING' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetOrderToPending(ord)}
+                                  className="p-1.5 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded-lg cursor-pointer transition-colors"
+                                  title="รีเซ็ตกลับไปเป็นสถานะรอดำเนินการ"
+                                  aria-label="รีเซ็ตสถานะ"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
                               <button
                                 type="button"
-                                onClick={() => openEditOrderModal(ord)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition"
-                                title="แก้ไขบิล (ทำได้ขณะที่สถานะเป็นรอดำเนินการ / เปิดกล่อง / รอชำระเงิน)"
+                                onClick={() => handleDeleteOrder(ord.id, ord.order_no)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-colors"
+                                title="ลบบิลและคืนสินค้ากลับสต็อก"
+                                aria-label="ลบบิล"
                               >
-                                <Pencil className="w-3.5 h-3.5" />
-                                <span>แก้ไข</span>
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
-                            )}
-
-                            {/* Delete Order Button */}
-                            <button
-                              onClick={() => handleDeleteOrder(ord.id, ord.order_no)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
-                              title="ลบบิลและคืนสินค้ากลับสต็อก"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            </div>
                           </div>
                         </td>
                       </tr>
@@ -1458,7 +1522,7 @@ export default function OrdersPage() {
               </table>
             </div>
           )}
-        </div>
+        </section>
 
         {/* Modal: Create New Order / Invoice */}
         {showCreateModal && (
