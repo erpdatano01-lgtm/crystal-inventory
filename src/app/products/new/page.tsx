@@ -672,19 +672,20 @@ export default function NewProductPage() {
     <div className="min-h-screen flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 bg-[#fafafa] md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      <main className="max-w-4xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6 flex-1">
-        {/* Minimal Header with back button */}
+      <main className="max-w-5xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
+        {/* Header with back button */}
         <div className="flex items-center gap-3 pb-5 border-b border-zinc-200">
           <Link
             href="/products"
-            className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 transition"
+            className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 transition-colors"
+            aria-label="กลับไปหน้าคลังหิน"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
               รับหินเข้าสต็อก
-            </h2>
+            </h1>
             <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
               ผูกล็อตนำเข้า สร้าง SKU อัตโนมัติ และแนบรูป/คลิป
             </p>

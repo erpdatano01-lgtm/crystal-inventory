@@ -271,14 +271,14 @@ export default function FreebiesPage() {
     <div className="min-h-screen flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 bg-[#fafafa] md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      <main className="max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6 flex-1">
-        {/* Minimal Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+      <main className="max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-zinc-200">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
               คลังของแถม
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-1 tabular-nums">
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-0.5 tabular-nums">
               {freebieList.length} รายการ · คงเหลือ {totalUnits.toLocaleString()} ชิ้น
             </p>
           </div>
@@ -286,14 +286,14 @@ export default function FreebiesPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <Link
               href="/products"
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 font-medium text-xs transition flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 font-semibold text-xs transition-colors flex items-center gap-1.5"
             >
               <span>คลังหินขาย</span>
               <ArrowRight className="w-3.5 h-3.5 text-zinc-400" />
             </Link>
             <Link
               href="/products/new?mode=freebie"
-              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition-colors flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>ลงของแถมใหม่</span>
@@ -301,83 +301,63 @@ export default function FreebiesPage() {
           </div>
         </div>
 
-        {/* 4 Summary KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-          {/* Card 1: ของแถมลูกค้า */}
-          <div className="p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                🎁 รายการของแถม
-              </span>
-              <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
-                <Gift className="w-4 h-4" />
-              </div>
+        {/* 4 Summary KPI Strip */}
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+          <div className="p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+              <span>รายการของแถม</span>
+              <Gift className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             </div>
-            <div>
-              <div className="text-2xl sm:text-3xl font-black text-slate-900">
+            <div className="mt-2.5">
+              <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
                 {freebieList.length}
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
-                พร้อมแจก {inStockCount} / หมด {freebieList.length - inStockCount}
+              <span className="text-[11px] text-slate-500 mt-0.5 block tabular-nums">
+                พร้อมแจก {inStockCount} · หมด {freebieList.length - inStockCount}
               </span>
             </div>
           </div>
 
-          {/* Card 2: สต็อกชิ้นคงเหลือ */}
-          <div className="p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                📦 จำนวนชิ้นคงเหลือ
-              </span>
-              <div className="p-2 rounded-xl bg-teal-50 text-teal-700">
-                <Layers className="w-4 h-4" />
-              </div>
+          <div className="p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+              <span>จำนวนชิ้นคงเหลือ</span>
+              <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" />
             </div>
-            <div>
-              <div className="text-2xl sm:text-3xl font-black text-teal-700">
+            <div className="mt-2.5">
+              <div className="text-xl sm:text-2xl font-bold tracking-tight text-teal-700 tabular-nums">
                 {totalUnits.toLocaleString()} ชิ้น
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
+              <span className="text-[11px] text-slate-500 mt-0.5 block">
                 รวมโมเดล ฟิกเกอร์ และแม่เหล็ก
               </span>
             </div>
           </div>
 
-          {/* Card 3: มูลค่าต้นทุนรวม */}
-          <div className="p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                💰 มูลค่าต้นทุนสต็อก
-              </span>
-              <div className="p-2 rounded-xl bg-purple-50 text-purple-700">
-                <DollarSign className="w-4 h-4" />
-              </div>
+          <div className="p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+              <span>มูลค่าต้นทุนสต็อก</span>
+              <DollarSign className="w-3.5 h-3.5 text-purple-600 shrink-0" />
             </div>
-            <div>
-              <div className="text-2xl sm:text-3xl font-black text-purple-700">
+            <div className="mt-2.5">
+              <div className="text-xl sm:text-2xl font-bold tracking-tight text-purple-700 tabular-nums">
                 ฿{Math.round(totalCostValue).toLocaleString()}
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
+              <span className="text-[11px] text-slate-500 mt-0.5 block">
                 คำนวณจากทุนบิล Shopee
               </span>
             </div>
           </div>
 
-          {/* Card 4: หมวดหมู่ของแถม */}
-          <div className="p-5 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                🛍️ หมวดหมู่ของแถม
-              </span>
-              <div className="p-2 rounded-xl bg-amber-50 text-amber-700">
-                <Sparkles className="w-4 h-4" />
-              </div>
+          <div className="p-4 sm:p-5 flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
+              <span>หมวดหมู่ของแถม</span>
+              <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
             </div>
-            <div>
-              <div className="text-2xl sm:text-3xl font-black text-amber-700">
+            <div className="mt-2.5">
+              <div className="text-xl sm:text-2xl font-bold tracking-tight text-amber-700 tabular-nums">
                 {categories.length} หมวด
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
+              <span className="text-[11px] text-slate-500 mt-0.5 block">
                 โมเดล, ฟิกเกอร์, แม่เหล็กติดตู้เย็น
               </span>
             </div>
@@ -385,7 +365,7 @@ export default function FreebiesPage() {
         </div>
 
         {/* Filter Bar & Search */}
-        <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm space-y-4">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
           {/* Order Filter Dropdown */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2.5">

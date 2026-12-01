@@ -337,181 +337,178 @@ export default function ExpensesPage() {
     <div className="min-h-screen flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 bg-[#fafafa] md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      <main className="max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6 flex-1">
-        {/* Minimal Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+      <main className="max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
               ค่าใช้จ่าย &amp; ล็อตนำเข้า
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-1 tabular-nums">
-              ยอดรวมทั้งหมด <strong className="font-semibold text-zinc-900">฿{totalExpenseSum.toLocaleString()}</strong>
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5 tabular-nums">
+              ยอดรวมทั้งหมด <strong className="font-semibold text-slate-900">฿{totalExpenseSum.toLocaleString()}</strong>
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end flex-wrap">
             <button
+              type="button"
               onClick={() => setShowSheetsModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-700 border border-zinc-200 font-medium text-xs transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
               title="ดึงข้อมูลค่าใช้จ่ายและล็อตหินไปแสดงผลบน Google Sheets"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-400" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
               <span>Sheets</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setShowAddForm(!showAddForm)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>{showAddForm ? 'ปิดแบบฟอร์ม' : '+ บันทึกค่าใช้จ่าย'}</span>
+              <span>{showAddForm ? 'ปิดแบบฟอร์ม' : 'บันทึกค่าใช้จ่าย'}</span>
             </button>
           </div>
         </div>
 
-        {/* 5 Summary Cards Separating Stone Cost vs Packaging vs Freebie Gifts vs Props vs Total */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-3.5">
-          {/* Card 1: ต้นทุนเฉพาะหิน (Stock Lots) */}
-          <div
+        {/* 5-Column Category Filter & Cost Summary Strip */}
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+          {/* Card 1: Stock Lots */}
+          <button
+            type="button"
             onClick={() => setSelectedCategoryTab(selectedCategoryTab === 'STOCK_LOT' ? 'ALL' : 'STOCK_LOT')}
-            className={`p-4 rounded-3xl border transition cursor-pointer flex flex-col justify-between ${
+            className={`p-4 text-left cursor-pointer transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 ${
               selectedCategoryTab === 'STOCK_LOT'
-                ? 'bg-purple-900 text-white border-purple-900 shadow-md ring-2 ring-purple-500'
-                : 'bg-white text-slate-900 border-slate-200/80 shadow-sm hover:border-purple-300'
+                ? 'bg-slate-900 text-white'
+                : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className={`text-[11px] font-bold uppercase tracking-wider ${selectedCategoryTab === 'STOCK_LOT' ? 'text-purple-200' : 'text-purple-800'}`}>
-                💎 ต้นทุนหิน (Stone)
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className={`text-xs font-semibold ${selectedCategoryTab === 'STOCK_LOT' ? 'text-slate-300' : 'text-slate-500'}`}>
+                ต้นทุนหิน (Stone)
               </span>
-              <div className={`p-1.5 rounded-xl ${selectedCategoryTab === 'STOCK_LOT' ? 'bg-white/10 text-purple-200' : 'bg-purple-50 text-purple-700'}`}>
-                <Layers className="w-3.5 h-3.5" />
-              </div>
+              <Layers className={`w-3.5 h-3.5 shrink-0 ${selectedCategoryTab === 'STOCK_LOT' ? 'text-purple-300' : 'text-purple-600'}`} />
             </div>
-            <div>
-              <div className={`text-lg sm:text-xl font-black ${selectedCategoryTab === 'STOCK_LOT' ? 'text-white' : 'text-purple-900'}`}>
+            <div className="mt-2.5">
+              <div className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums ${selectedCategoryTab === 'STOCK_LOT' ? 'text-white' : 'text-slate-900'}`}>
                 ฿{stoneExpenseSum.toLocaleString()}
               </div>
-              <span className={`text-[10px] mt-0.5 block ${selectedCategoryTab === 'STOCK_LOT' ? 'text-purple-200' : 'text-slate-400'}`}>
-                {expenses.filter((e) => e.category === 'STOCK_LOT').length} ล็อต (คลิกกรอง)
+              <span className={`text-[11px] mt-0.5 block tabular-nums ${selectedCategoryTab === 'STOCK_LOT' ? 'text-slate-300' : 'text-slate-500'}`}>
+                {expenses.filter((e) => e.category === 'STOCK_LOT').length} ล็อต
               </span>
             </div>
-          </div>
+          </button>
 
-          {/* Card 2: ค่าแพ็คเกจจิ้ง & จัดส่ง */}
-          <div
+          {/* Card 2: Packaging & Shipping */}
+          <button
+            type="button"
             onClick={() => setSelectedCategoryTab(selectedCategoryTab === 'PACKAGING' ? 'ALL' : 'PACKAGING')}
-            className={`p-4 rounded-3xl border transition cursor-pointer flex flex-col justify-between ${
+            className={`p-4 text-left cursor-pointer transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 ${
               selectedCategoryTab === 'PACKAGING'
-                ? 'bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-400'
-                : 'bg-white text-slate-900 border-slate-200/80 shadow-sm hover:border-amber-300'
+                ? 'bg-slate-900 text-white'
+                : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className={`text-[11px] font-bold uppercase tracking-wider ${selectedCategoryTab === 'PACKAGING' ? 'text-amber-100' : 'text-amber-800'}`}>
-                📦 แพ็คเกจจิ้ง
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className={`text-xs font-semibold ${selectedCategoryTab === 'PACKAGING' ? 'text-slate-300' : 'text-slate-500'}`}>
+                แพ็คเกจจิ้ง &amp; ส่ง
               </span>
-              <div className={`p-1.5 rounded-xl ${selectedCategoryTab === 'PACKAGING' ? 'bg-white/10 text-amber-100' : 'bg-amber-50 text-amber-700'}`}>
-                <Receipt className="w-3.5 h-3.5" />
-              </div>
+              <Receipt className={`w-3.5 h-3.5 shrink-0 ${selectedCategoryTab === 'PACKAGING' ? 'text-amber-300' : 'text-amber-600'}`} />
             </div>
-            <div>
-              <div className={`text-lg sm:text-xl font-black ${selectedCategoryTab === 'PACKAGING' ? 'text-white' : 'text-amber-700'}`}>
+            <div className="mt-2.5">
+              <div className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums ${selectedCategoryTab === 'PACKAGING' ? 'text-white' : 'text-amber-700'}`}>
                 ฿{packagingExpenseSum.toLocaleString()}
               </div>
-              <span className={`text-[10px] mt-0.5 block ${selectedCategoryTab === 'PACKAGING' ? 'text-amber-100' : 'text-slate-400'}`}>
-                {expenses.filter((e) => e.category === 'PACKAGING' || e.category === 'SHIPPING').length} รายการ (คลิกกรอง)
+              <span className={`text-[11px] mt-0.5 block tabular-nums ${selectedCategoryTab === 'PACKAGING' ? 'text-slate-300' : 'text-slate-500'}`}>
+                {expenses.filter((e) => e.category === 'PACKAGING' || e.category === 'SHIPPING').length} รายการ
               </span>
             </div>
-          </div>
+          </button>
 
-          {/* Card 3: ของแถมลูกค้า (Freebie Gifts) */}
-          <div
+          {/* Card 3: Freebie Gifts */}
+          <button
+            type="button"
             onClick={() => setSelectedCategoryTab(selectedCategoryTab === 'FREEBIE_GIFT' ? 'ALL' : 'FREEBIE_GIFT')}
-            className={`p-4 rounded-3xl border transition cursor-pointer flex flex-col justify-between ${
+            className={`p-4 text-left cursor-pointer transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 ${
               selectedCategoryTab === 'FREEBIE_GIFT'
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-400'
-                : 'bg-white text-slate-900 border-slate-200/80 shadow-sm hover:border-emerald-300'
+                ? 'bg-slate-900 text-white'
+                : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className={`text-[11px] font-bold uppercase tracking-wider ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-emerald-100' : 'text-emerald-800'}`}>
-                🎁 ของแถมลูกค้า
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className={`text-xs font-semibold ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-slate-300' : 'text-slate-500'}`}>
+                ของแถมลูกค้า
               </span>
-              <div className={`p-1.5 rounded-xl ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'bg-white/10 text-emerald-100' : 'bg-emerald-50 text-emerald-700'}`}>
-                <Sparkles className="w-3.5 h-3.5" />
-              </div>
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-emerald-300' : 'text-emerald-600'}`} />
             </div>
-            <div>
-              <div className={`text-lg sm:text-xl font-black ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-white' : 'text-emerald-700'}`}>
+            <div className="mt-2.5">
+              <div className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-white' : 'text-emerald-700'}`}>
                 ฿{freebieExpenseSum.toLocaleString()}
               </div>
-              <span className={`text-[10px] mt-0.5 block ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-emerald-100' : 'text-slate-400'}`}>
-                {expenses.filter((e) => e.category === 'FREEBIE_GIFT').length} รายการ (คลิกกรอง)
+              <span className={`text-[11px] mt-0.5 block tabular-nums ${selectedCategoryTab === 'FREEBIE_GIFT' ? 'text-slate-300' : 'text-slate-500'}`}>
+                {expenses.filter((e) => e.category === 'FREEBIE_GIFT').length} รายการ
               </span>
             </div>
-          </div>
+          </button>
 
-          {/* Card 4: พรอพ เครื่องมือ & อื่นๆ */}
-          <div
+          {/* Card 4: Props & Tools */}
+          <button
+            type="button"
             onClick={() => setSelectedCategoryTab(selectedCategoryTab === 'OTHER' ? 'ALL' : 'OTHER')}
-            className={`p-4 rounded-3xl border transition cursor-pointer flex flex-col justify-between ${
+            className={`p-4 text-left cursor-pointer transition-colors flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 ${
               selectedCategoryTab === 'OTHER'
-                ? 'bg-slate-800 text-white border-slate-800 shadow-md ring-2 ring-slate-500'
-                : 'bg-white text-slate-900 border-slate-200/80 shadow-sm hover:border-slate-300'
+                ? 'bg-slate-900 text-white'
+                : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className={`text-[11px] font-bold uppercase tracking-wider ${selectedCategoryTab === 'OTHER' ? 'text-slate-200' : 'text-slate-700'}`}>
-                📸 พรอพ & เครื่องมือ
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className={`text-xs font-semibold ${selectedCategoryTab === 'OTHER' ? 'text-slate-300' : 'text-slate-500'}`}>
+                พรอพ &amp; อื่นๆ
               </span>
-              <div className={`p-1.5 rounded-xl ${selectedCategoryTab === 'OTHER' ? 'bg-white/10 text-slate-200' : 'bg-slate-100 text-slate-700'}`}>
-                <Sparkles className="w-3.5 h-3.5" />
-              </div>
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${selectedCategoryTab === 'OTHER' ? 'text-slate-300' : 'text-slate-500'}`} />
             </div>
-            <div>
-              <div className={`text-lg sm:text-xl font-black ${selectedCategoryTab === 'OTHER' ? 'text-white' : 'text-slate-800'}`}>
+            <div className="mt-2.5">
+              <div className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums ${selectedCategoryTab === 'OTHER' ? 'text-white' : 'text-slate-800'}`}>
                 ฿{otherOperatingSum.toLocaleString()}
               </div>
-              <span className={`text-[10px] mt-0.5 block ${selectedCategoryTab === 'OTHER' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {expenses.filter((e) => e.category !== 'STOCK_LOT' && e.category !== 'PACKAGING' && e.category !== 'SHIPPING' && e.category !== 'FREEBIE_GIFT').length} รายการ (คลิกกรอง)
+              <span className={`text-[11px] mt-0.5 block tabular-nums ${selectedCategoryTab === 'OTHER' ? 'text-slate-300' : 'text-slate-500'}`}>
+                {expenses.filter((e) => e.category !== 'STOCK_LOT' && e.category !== 'PACKAGING' && e.category !== 'SHIPPING' && e.category !== 'FREEBIE_GIFT').length} รายการ
               </span>
             </div>
-          </div>
+          </button>
 
-          {/* Card 5: ยอดค่าใช้จ่ายรวมทั้งหมด */}
-          <div
+          {/* Card 5: All Total */}
+          <button
+            type="button"
             onClick={() => setSelectedCategoryTab('ALL')}
-            className={`p-4 rounded-3xl border transition cursor-pointer flex flex-col justify-between col-span-2 sm:col-span-1 ${
+            className={`p-4 text-left cursor-pointer transition-colors flex flex-col justify-between col-span-2 sm:col-span-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 ${
               selectedCategoryTab === 'ALL'
-                ? 'bg-gradient-to-br from-rose-50 to-pink-50 border-rose-200 ring-2 ring-rose-400'
-                : 'bg-white text-slate-900 border-slate-200/80 shadow-sm hover:border-rose-200'
+                ? 'bg-slate-900 text-white'
+                : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
-                💰 รวมทุกอย่าง
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className={`text-xs font-semibold ${selectedCategoryTab === 'ALL' ? 'text-slate-300' : 'text-slate-500'}`}>
+                รวมทุกหมวด
               </span>
-              <div className="p-1.5 rounded-xl bg-rose-100 text-rose-700">
-                <DollarSign className="w-3.5 h-3.5" />
-              </div>
+              <DollarSign className={`w-3.5 h-3.5 shrink-0 ${selectedCategoryTab === 'ALL' ? 'text-rose-400' : 'text-rose-600'}`} />
             </div>
-            <div>
-              <div className="text-lg sm:text-xl font-black text-rose-600">
+            <div className="mt-2.5">
+              <div className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums ${selectedCategoryTab === 'ALL' ? 'text-rose-400' : 'text-rose-600'}`}>
                 ฿{totalExpenseSum.toLocaleString()}
               </div>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">
+              <span className={`text-[11px] mt-0.5 block tabular-nums ${selectedCategoryTab === 'ALL' ? 'text-slate-300' : 'text-slate-500'}`}>
                 ทั้งหมด {expenses.length} รายการ
               </span>
             </div>
-          </div>
+          </button>
         </div>
 
         {/* Add Expense & Auto Lot Form */}
         {showAddForm && (
           <form
             onSubmit={handleSubmit}
-            className="bg-white p-6 sm:p-7 rounded-3xl border-2 border-purple-200 shadow-xl space-y-5 animate-in fade-in duration-200"
+            className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-5"
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">

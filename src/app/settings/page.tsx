@@ -713,87 +713,92 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <main className="max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6 flex-1">
-        {/* Minimal Header */}
+      <main className="max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
+        {/* Header */}
         <div className="pb-5 border-b border-zinc-200">
-          <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
             ตั้งค่าระบบรับหิน &amp; รหัส SKU
-          </h2>
-          <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-            จัดการรูปทรง ชนิดหิน และตัวย่อรหัสสินค้า
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
+            จัดการรูปทรง ชนิดหิน ตัวย่อรหัสสินค้า และเครื่องพิมพ์บาร์โค้ด
           </p>
         </div>
 
         {/* Tab switcher */}
-        <div className="grid grid-cols-2 sm:inline-flex sm:items-center gap-1.5 p-1.5 bg-slate-200/80 rounded-2xl w-full sm:w-auto">
+        <div className="grid grid-cols-2 sm:inline-flex sm:items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
           <button
+            type="button"
             onClick={() => setActiveTab('shapes')}
-            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 ${
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
               activeTab === 'shapes'
-                ? 'bg-white text-purple-900 shadow-sm'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Layers className="w-4 h-4 text-purple-600 shrink-0" />
+            <Layers className="w-3.5 h-3.5 text-purple-600 shrink-0" />
             <span className="truncate">รูปทรงหิน</span>
-            <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800 shrink-0">
+            <span className="text-[11px] px-1.5 py-0.2 rounded-md bg-purple-100 text-purple-800 tabular-nums shrink-0">
               {shapes.length}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('stones')}
-            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 ${
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
               activeTab === 'stones'
-                ? 'bg-white text-purple-900 shadow-sm'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Gem className="w-4 h-4 text-indigo-600 shrink-0" />
-            <span className="truncate">ชนิดหิน & แร่</span>
-            <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-800 shrink-0">
+            <Gem className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="truncate">ชนิดหิน &amp; แร่</span>
+            <span className="text-[11px] px-1.5 py-0.2 rounded-md bg-indigo-100 text-indigo-800 tabular-nums shrink-0">
               {stones.length}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('tester')}
-            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 ${
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
               activeTab === 'tester'
-                ? 'bg-white text-purple-900 shadow-sm'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span className="truncate">ทดลองสร้าง SKU</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('privacy')}
-            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 ${
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
               activeTab === 'privacy'
-                ? 'bg-white text-purple-900 shadow-sm'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">ซ่อนราคาทุน</span>
             {hideCost && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-bold shrink-0">
+              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 font-bold shrink-0">
                 ON
               </span>
             )}
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('printer')}
-            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 min-w-0 col-span-2 sm:col-span-1 ${
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 col-span-2 sm:col-span-1 ${
               activeTab === 'printer'
-                ? 'bg-white text-purple-900 shadow-sm'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Printer className="w-4 h-4 text-indigo-600 shrink-0" />
+            <Printer className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <span className="truncate">เครื่องพิมพ์ &amp; บาร์โค้ด</span>
             {niimbotConn.connected && (
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="NIIMBOT เชื่อมต่ออยู่" />

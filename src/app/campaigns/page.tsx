@@ -404,7 +404,7 @@ export default function CampaignsPage() {
 
   return (
     <div className="min-h-screen bg-[#fafafa] pb-20 md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
-      <div className="max-w-6xl mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5">
         {/* Minimal Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
           <div>
@@ -501,70 +501,78 @@ export default function CampaignsPage() {
             {activeCampaign && (
               <div className="space-y-6">
                 {/* Summary KPIs */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                  <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
+                <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                  <div className="p-4 sm:p-5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
                       <span>ทุนหินรวมในชุดนี้</span>
-                      <Layers className="w-4 h-4 text-purple-600" />
+                      <Layers className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                     </div>
-                    <p className="text-xl sm:text-2xl font-black text-slate-900">
-                      ฿{metrics.totalCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      ทั้งหมด {activeStones.length} ชิ้น (ขายแล้ว {metrics.soldCount} ชิ้น)
-                    </p>
+                    <div className="mt-2.5">
+                      <p className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                        ฿{metrics.totalCost.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                        ทั้งหมด {activeStones.length} ชิ้น (ขายแล้ว {metrics.soldCount} ชิ้น)
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
+                  <div className="p-4 sm:p-5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
                       <span>งบ Ads + ค่าแพ็กรวม</span>
-                      <Megaphone className="w-4 h-4 text-pink-600" />
+                      <Megaphone className="w-3.5 h-3.5 text-pink-600 shrink-0" />
                     </div>
-                    <p className="text-xl sm:text-2xl font-black text-pink-600">
-                      ฿{(metrics.budget + metrics.totalPack).toLocaleString()}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      เฉลี่ย Ads ฿{metrics.avgAdsPerItem.toFixed(0)}/ชิ้น (
-                      {metrics.actualAdsPctOfTotal.toFixed(1)}% ของยอดขาย)
-                    </p>
+                    <div className="mt-2.5">
+                      <p className="text-xl sm:text-2xl font-bold tracking-tight text-pink-600 tabular-nums">
+                        ฿{(metrics.budget + metrics.totalPack).toLocaleString()}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                        เฉลี่ย Ads ฿{metrics.avgAdsPerItem.toFixed(0)}/ชิ้น (
+                        {metrics.actualAdsPctOfTotal.toFixed(1)}% ของยอดขาย)
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 mb-2">
+                  <div className="p-4 sm:p-5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500">
                       <span>มูลค่าตั้งขายรวม</span>
-                      <Package className="w-4 h-4 text-blue-600" />
+                      <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                     </div>
-                    <p className="text-xl sm:text-2xl font-black text-blue-900">
-                      ฿{metrics.totalSelling.toLocaleString()}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      ขายได้จริงแล้ว ฿{metrics.soldRevenue.toLocaleString()}
-                    </p>
+                    <div className="mt-2.5">
+                      <p className="text-xl sm:text-2xl font-bold tracking-tight text-blue-700 tabular-nums">
+                        ฿{metrics.totalSelling.toLocaleString()}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                        ขายได้จริงแล้ว ฿{metrics.soldRevenue.toLocaleString()}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="bg-gradient-to-br from-slate-900 to-purple-950 text-white p-4 sm:p-5 rounded-3xl shadow-md">
-                    <div className="flex items-center justify-between text-xs font-bold text-purple-200 mb-2">
+                  <div className="bg-slate-900 text-white p-4 sm:p-5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-300">
                       <span>คาดการณ์กำไรสุทธิทั้งชุด</span>
-                      <TrendingUp className="w-4 h-4 text-emerald-400" />
+                      <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     </div>
-                    <p
-                      className={`text-xl sm:text-2xl font-black ${
-                        metrics.projectedNetProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {metrics.projectedNetProfit >= 0 ? '+' : ''}฿
-                      {metrics.projectedNetProfit.toLocaleString(undefined, {
-                        maximumFractionDigits: 0,
-                      })}
-                    </p>
-                    <p className="text-[11px] text-purple-200/80 mt-1">
-                      หักทุนหิน + ค่าแพ็ก + งบ Ads แล้ว
-                    </p>
+                    <div className="mt-2.5">
+                      <p
+                        className={`text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
+                          metrics.projectedNetProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {metrics.projectedNetProfit >= 0 ? '+' : ''}฿
+                        {metrics.projectedNetProfit.toLocaleString(undefined, {
+                          maximumFractionDigits: 0,
+                        })}
+                      </p>
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        หักทุนหิน + ค่าแพ็ก + งบ Ads แล้ว
+                      </p>
+                    </div>
                   </div>
                 </div>
 
                 {/* Ads & Pricing Parameters Card */}
-                <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-sm space-y-4">
+                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <Calculator className="w-5 h-5 text-purple-600" />

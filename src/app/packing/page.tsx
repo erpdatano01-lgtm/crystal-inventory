@@ -1575,7 +1575,7 @@ ${trackStr}
       <Navbar />
 
       {/* Main Container */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5">
           <div className="space-y-6">
             {/* Minimal Header */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-zinc-200">

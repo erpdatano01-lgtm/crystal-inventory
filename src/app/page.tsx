@@ -403,14 +403,14 @@ export default function DashboardPage() {
     <div className="min-h-screen flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 bg-[#fafafa] md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      <main className="max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 sm:py-10 space-y-7 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-6 flex-1">
         {/* Dashboard Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-zinc-200">
           <div>
-            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
               แดชบอร์ดภาพรวม
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-1">
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
               สรุปยอดขาย ต้นทุน กำไร และสต็อกทั้ง 5 คลังแบบเรียลไทม์
             </p>
           </div>
@@ -418,24 +418,24 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/orders"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs sm:text-sm font-medium transition"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors"
             >
               <ShoppingBag className="w-4 h-4" />
-              <span>+ เปิดบิลขาย</span>
+              <span>เปิดบิลขาย</span>
             </Link>
             <Link
               href="/products/new"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs sm:text-sm font-medium transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs font-semibold transition-colors"
             >
               <PlusCircle className="w-4 h-4 text-zinc-500" />
-              <span>+ รับหินเข้า</span>
+              <span>รับหินเข้า</span>
             </Link>
             <Link
               href="/expenses"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs sm:text-sm font-medium transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs font-semibold transition-colors"
             >
               <Receipt className="w-4 h-4 text-zinc-500" />
-              <span>+ ค่าใช้จ่าย</span>
+              <span>ค่าใช้จ่าย</span>
             </Link>
           </div>
         </div>

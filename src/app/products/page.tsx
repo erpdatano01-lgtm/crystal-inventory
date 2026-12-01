@@ -705,14 +705,14 @@ export default function ProductsPage() {
         </div>
       )}
 
-      <main className="max-w-6xl w-full mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6 flex-1">
-        {/* Minimal Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+      <main className="max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-zinc-200">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
               คลังหิน
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-1 tabular-nums">
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-0.5 tabular-nums">
               พบ {filteredProducts.length} ชิ้น (ทั้งหมด {stoneProducts.length} ชิ้น)
             </p>
           </div>
@@ -720,13 +720,14 @@ export default function ProductsPage() {
           <div className="flex items-center gap-2 w-full sm:w-auto justify-start sm:justify-end flex-wrap">
             {/* Discreet Hide/Show Cost Toggle */}
             <button
+              type="button"
               onClick={() => {
                 const next = !isCustomerView;
                 setIsCustomerView(next);
                 setHideCostPreference(next);
-                showToast(next ? '🔒 ซ่อนราคาทุนแล้ว' : '👁️ แสดงราคาทุนแล้ว');
+                showToast(next ? 'ซ่อนราคาทุนแล้ว' : 'แสดงราคาทุนแล้ว');
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition border bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors border bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50"
               title={isCustomerView ? 'คลิกเพื่อแสดงราคาทุน' : 'คลิกเพื่อซ่อนราคาทุน'}
             >
               {isCustomerView ? (
@@ -744,40 +745,42 @@ export default function ProductsPage() {
 
             {/* Barcode Label Print Button */}
             <button
+              type="button"
               onClick={() => openBarcodeModal()}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-medium text-xs transition"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-semibold text-xs cursor-pointer transition-colors"
               title="พิมพ์สติกเกอร์บาร์โค้ดติดหิน"
             >
-              <Printer className="w-3.5 h-3.5 text-zinc-400" />
+              <Printer className="w-3.5 h-3.5 text-zinc-500" />
               <span>ปริ้นบาร์โค้ด</span>
             </button>
 
             {/* Google Sheets Live Feed Button */}
             <button
+              type="button"
               onClick={() => setShowSheetsModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-medium text-xs transition"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-semibold text-xs cursor-pointer transition-colors"
               title="ดึงข้อมูลสต็อกไปแสดงผลบน Google Sheets"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-400" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-500" />
               <span>Sheets</span>
             </button>
 
             {/* Link to Add Freebie directly */}
             <Link
               href="/products/new?mode=freebie"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-medium text-xs transition"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-semibold text-xs transition-colors"
             >
-              <Gift className="w-3.5 h-3.5 text-zinc-400" />
-              <span>+ ลงของแถม</span>
+              <Gift className="w-3.5 h-3.5 text-zinc-500" />
+              <span>ลงของแถม</span>
             </Link>
 
             {/* Link to Add Product (Single Primary Accent) */}
             <Link
               href="/products/new"
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition-colors"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>+ รับหินเข้า</span>
+              <span>รับหินเข้า</span>
             </Link>
           </div>
         </div>
