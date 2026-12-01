@@ -14,10 +14,11 @@ export async function GET() {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
 
-    // 1. Try fetching from orders table
+    // 1. Try fetching from orders table (sorted by order_date desc, then created_at desc)
     const { data: orders, error: ordErr } = await supabaseAdmin
       .from('orders')
       .select('*')
+      .order('order_date', { ascending: false })
       .order('created_at', { ascending: false });
 
     if (!ordErr && orders) {
@@ -90,6 +91,13 @@ export async function GET() {
         });
       }
     }
+
+    reconstructedOrders.sort((a, b) => {
+      const da = (a.order_date || a.created_at || '').slice(0, 10);
+      const db = (b.order_date || b.created_at || '').slice(0, 10);
+      if (da !== db) return db.localeCompare(da);
+      return (b.created_at || '').localeCompare(a.created_at || '');
+    });
 
     return NextResponse.json(reconstructedOrders);
   } catch (err: unknown) {

@@ -70,12 +70,14 @@ export default function OrdersPage() {
   const [damagedLoss, setDamagedLoss] = useState<number>(0);
   const [damagedCount, setDamagedCount] = useState<number>(0);
 
-  // Search & Filter
+  // Search, Filter & Sort
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedChannel, setSelectedChannel] = useState<string>('');
   const [selectedStatus, setSelectedStatus] = useState<string>('');
+  const [sortOrder, setSortOrder] = useState<'DATE_DESC' | 'DATE_ASC'>('DATE_DESC');
 
   // New Order Form state
+  const [orderDate, setOrderDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
@@ -354,6 +356,7 @@ export default function OrdersPage() {
   // Open Edit Modal for PENDING orders
   const openEditOrderModal = (ord: Order) => {
     setEditingOrder(ord);
+    setOrderDate((ord.order_date || ord.created_at || new Date().toISOString()).slice(0, 10));
     setCustomerName(ord.customer_name || '');
     setCustomerPhone(ord.customer_phone || '');
     setCustomerAddress(ord.customer_address || '');
@@ -394,6 +397,7 @@ export default function OrdersPage() {
           body: JSON.stringify({
             id: editingOrder.id,
             order_no: editingOrder.order_no,
+            order_date: orderDate || editingOrder.order_date,
             customer_name: customerName,
             customer_phone: customerPhone || null,
             customer_address: customerAddress || null,
@@ -417,6 +421,7 @@ export default function OrdersPage() {
 
         const editedNo = editingOrder.order_no;
         setEditingOrder(null);
+        setOrderDate(new Date().toISOString().slice(0, 10));
         setCustomerName('');
         setCustomerPhone('');
         setCustomerAddress('');
@@ -436,7 +441,7 @@ export default function OrdersPage() {
       }
 
       const orderPayload: Partial<Order> = {
-        order_date: new Date().toISOString().slice(0, 10),
+        order_date: orderDate || new Date().toISOString().slice(0, 10),
         customer_name: customerName,
         customer_phone: customerPhone || null,
         customer_address: customerAddress || null,
@@ -480,6 +485,7 @@ export default function OrdersPage() {
       const created: Order = await res.json();
 
       // Reset form
+      setOrderDate(new Date().toISOString().slice(0, 10));
       setCustomerName('');
       setCustomerPhone('');
       setCustomerAddress('');
@@ -804,23 +810,34 @@ export default function OrdersPage() {
     }
   };
 
-  // Filtered orders
+  // Filtered & date-sorted orders
   const filteredOrders = useMemo(() => {
-    return periodOrders.filter((o) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchNo = o.order_no.toLowerCase().includes(q);
-        const matchCust = o.customer_name.toLowerCase().includes(q);
-        const matchItem = o.items?.some(
-          (i) => i.sku.toLowerCase().includes(q) || i.name.toLowerCase().includes(q)
-        );
-        if (!matchNo && !matchCust && !matchItem) return false;
-      }
-      if (selectedChannel && o.channel !== selectedChannel) return false;
-      if (selectedStatus && o.status !== selectedStatus) return false;
-      return true;
-    });
-  }, [periodOrders, searchQuery, selectedChannel, selectedStatus]);
+    return periodOrders
+      .filter((o) => {
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          const matchNo = o.order_no.toLowerCase().includes(q);
+          const matchCust = o.customer_name.toLowerCase().includes(q);
+          const matchItem = o.items?.some(
+            (i) => i.sku.toLowerCase().includes(q) || i.name.toLowerCase().includes(q)
+          );
+          if (!matchNo && !matchCust && !matchItem) return false;
+        }
+        if (selectedChannel && o.channel !== selectedChannel) return false;
+        if (selectedStatus && o.status !== selectedStatus) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const da = (a.order_date || a.created_at || '').slice(0, 10);
+        const db = (b.order_date || b.created_at || '').slice(0, 10);
+        if (da !== db) {
+          return sortOrder === 'DATE_DESC' ? db.localeCompare(da) : da.localeCompare(db);
+        }
+        const ta = a.created_at || '';
+        const tb = b.created_at || '';
+        return sortOrder === 'DATE_DESC' ? tb.localeCompare(ta) : ta.localeCompare(tb);
+      });
+  }, [periodOrders, searchQuery, selectedChannel, selectedStatus, sortOrder]);
 
   return (
     <div className="min-h-screen bg-[#fafafa] flex flex-col pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-16 md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
@@ -857,6 +874,7 @@ export default function OrdersPage() {
             <button
               onClick={() => {
                 setEditingOrder(null);
+                setOrderDate(new Date().toISOString().slice(0, 10));
                 setShowCreateModal(true);
               }}
               className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition"
@@ -1043,6 +1061,18 @@ export default function OrdersPage() {
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSortOrder((prev) => (prev === 'DATE_DESC' ? 'DATE_ASC' : 'DATE_DESC'))
+                }
+                className="px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 flex items-center gap-1.5 shrink-0 transition"
+                title="สลับการเรียงลำดับตามวันที่บิล"
+              >
+                <Calendar className="w-3.5 h-3.5 text-purple-600" />
+                <span>{sortOrder === 'DATE_DESC' ? 'วันที่: ล่าสุด ↓' : 'วันที่: เก่าสุด ↑'}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1098,7 +1128,20 @@ export default function OrdersPage() {
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                   <tr>
-                    <th className="py-3 px-4">เลขที่บิล & วันที่</th>
+                    <th className="py-3 px-4">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSortOrder((prev) => (prev === 'DATE_DESC' ? 'DATE_ASC' : 'DATE_DESC'))
+                        }
+                        className="inline-flex items-center gap-1 hover:text-purple-700 transition cursor-pointer"
+                      >
+                        <span>เลขที่บิล &amp; วันที่</span>
+                        <span className="text-[11px] text-purple-600">
+                          {sortOrder === 'DATE_DESC' ? '↓' : '↑'}
+                        </span>
+                      </button>
+                    </th>
                     <th className="py-3 px-4">ชื่อลูกค้า & ช่องทาง</th>
                     <th className="py-3 px-4">สินค้าในบิล</th>
                     <th className="py-3 px-4 text-right">ยอดรวมสุทธิ</th>
@@ -1585,19 +1628,32 @@ export default function OrdersPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-700">ช่องทางจำหน่าย</label>
-                    <select
-                      value={channel}
-                      onChange={(e) => setChannel(e.target.value as SalesChannel)}
-                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
-                    >
-                      {Object.entries(SALES_CHANNELS_CONFIG).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-700">ช่องทางจำหน่าย</label>
+                      <select
+                        value={channel}
+                        onChange={(e) => setChannel(e.target.value as SalesChannel)}
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      >
+                        {Object.entries(SALES_CHANNELS_CONFIG).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-700">วันที่เปิดบิล *</label>
+                      <input
+                        type="date"
+                        required
+                        value={orderDate}
+                        onChange={(e) => setOrderDate(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 font-semibold"
+                      />
+                    </div>
                   </div>
 
                   <div className="space-y-1">

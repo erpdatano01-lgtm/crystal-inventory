@@ -121,7 +121,7 @@ export default function PackingPage() {
   // Camera & Detection state
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment');
-  const [isMicEnabled, setIsMicEnabled] = useState(true);
+  const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<'16-9' | '9-16'>('16-9');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -556,12 +556,14 @@ export default function PackingPage() {
   // 2. Camera Controls
   const startCamera = async (
     facing: 'user' | 'environment' = cameraFacing,
-    overrideDeviceId?: string
+    overrideDeviceId?: string,
+    overrideMic?: boolean
   ): Promise<MediaStream | null> => {
     stopCamera();
     stopRemoteCameraSession();
     setCameraError(null);
     const targetDeviceId = overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
+    const useMic = overrideMic !== undefined ? overrideMic : isMicEnabled;
 
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -583,7 +585,7 @@ export default function PackingPage() {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: videoConstraints,
-        audio: isMicEnabled,
+        audio: useMic,
       });
 
       mediaStreamRef.current = stream;
@@ -598,7 +600,9 @@ export default function PackingPage() {
       console.error('Camera access error:', err);
       setCameraError(
         err.name === 'NotAllowedError'
-          ? 'เบราว์เซอร์ถูกปฏิเสธการเข้าถึงกล้อง กรุณากดอนุญาตการใช้กล้องและไมค์ในแถบ URL'
+          ? useMic
+            ? 'เบราว์เซอร์ถูกปฏิเสธการเข้าถึงกล้อง/ไมค์ กรุณากดอนุญาตในแถบ URL'
+            : 'เบราว์เซอร์ถูกปฏิเสธการเข้าถึงกล้อง กรุณากดอนุญาตการใช้กล้องในแถบ URL'
           : `ไม่สามารถเปิดกล้องได้: ${err.message || 'เกิดข้อผิดพลาด'}`
       );
       setIsCameraActive(false);
@@ -663,7 +667,10 @@ export default function PackingPage() {
         : '';
 
       const options = mimeType ? { mimeType } : undefined;
-      const recorder = new MediaRecorder(stream, options);
+      const recordStream = isMicEnabled
+        ? stream
+        : new MediaStream(stream.getVideoTracks());
+      const recorder = new MediaRecorder(recordStream, options);
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -1768,15 +1775,27 @@ ${trackStr}
 
                 <button
                   type="button"
-                  onClick={() => setIsMicEnabled(!isMicEnabled)}
-                  className={`p-2 rounded-xl border transition ${
+                  onClick={() => {
+                    const nextMic = !isMicEnabled;
+                    setIsMicEnabled(nextMic);
+                    if (mediaStreamRef.current) {
+                      mediaStreamRef.current.getAudioTracks().forEach((t) => {
+                        t.enabled = nextMic;
+                      });
+                    }
+                    if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
+                      startCamera(cameraFacing, selectedDeviceId, nextMic);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition ${
                     isMicEnabled
-                      ? 'border-slate-200 text-slate-700 hover:bg-slate-100'
-                      : 'border-rose-200 bg-rose-50 text-rose-600'
+                      ? 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
                   }`}
-                  title={isMicEnabled ? 'เปิดเสียงไมค์' : 'ปิดเสียงไมค์'}
+                  title={isMicEnabled ? 'กำลังอัดเสียงไมค์ (กดเพื่อปิดเสียง)' : 'ปิดเสียงไมค์อยู่ (อัดเฉพาะภาพ)'}
                 >
                   {isMicEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{isMicEnabled ? 'อัดเสียง' : 'ไม่มีเสียง'}</span>
                 </button>
 
                 <button

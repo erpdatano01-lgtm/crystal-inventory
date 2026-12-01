@@ -2,9 +2,10 @@
 
 > **บันทึกข้อมูลระบบฉบับสมบูรณ์ (Master Project & Handover Documentation)**  
 > **ชื่อร้าน / แบรนด์:** Vivida Crystal  
-> **โครงสร้างเมนู:** Left Sidebar Layout (แถบเมนูควบคุมทางซ้ายมือ)  
-> **อัปเดตล่าสุด:** 5 พฤศจิกายน 2026 (พ.ศ. 2569)  
-> **จุดประสงค์:** ใช้เป็นคู่มือหลักในการส่งต่องาน บันทึกการตั้งค่า กุญแจ API ฐานข้อมูล โครงสร้างโค้ด และฟังก์ชันทั้งหมด เพื่อให้เจ้าของระบบ, ผู้พัฒนาใหม่ หรือ AI Assistant ตัวใดก็ตาม (รวมถึงเมื่อเปลี่ยนรหัส/สลับบัญชี Antigravity) สามารถอ่านและทำงานต่อได้ทันที 100% โดยไม่ต้องเริ่มใหม่
+> **โครงสร้างเมนู:** Left Sidebar Layout (แถบเมนูควบคุมทางซ้ายมือ + Minimal Editorial UI)  
+> **อัปเดตล่าสุด:** 2 ธันวาคม 2026 (พ.ศ. 2569)  
+> **ตำแหน่งโฟลเดอร์ปัจจุบันบนเครื่อง:** `/Users/mookycrg/Desktop/Crystal` *(ย้ายมาจาก `/Users/mookycrg/Downloads/Crystal`)*  
+> **จุดประสงค์:** ใช้เป็นคู่มือหลักในการส่งต่องาน บันทึกการตั้งค่า กุญแจ API ฐานข้อมูล โครงสร้างโค้ด และสรุปประวัติการพัฒนาทั้งหมด เพื่อให้เจ้าของระบบ, ผู้พัฒนาใหม่ หรือ AI Assistant ตัวใดก็ตาม (รวมถึงเมื่อเปิดแชทใหม่หรือย้ายโฟลเดอร์) สามารถอ่านและทำงานต่อได้ทันที 100% โดยไม่ต้องเริ่มใหม่
 
 ---
 
@@ -39,7 +40,7 @@
 
 ## 2. ตัวแปรสภาพแวดล้อม (`.env.local`)
 
-ไฟล์นี้เก็บอยู่ที่ Root Directory ของโปรเจกต์ (`/Users/mookycrg/Downloads/Crystal /.env.local`):
+ไฟล์นี้เก็บอยู่ที่ Root Directory ของโปรเจกต์ (`/Users/mookycrg/Desktop/Crystal/.env.local`):
 
 ```bash
 # --- 1. Supabase (Database) ---
@@ -268,3 +269,48 @@ git push https://<GITHUB_PAT>@github.com/erpdatano01-lgtm/crystal-inventory.git 
 2. **สร้างไฟล์ `.env.local`** ที่รูทโฟลเดอร์ และคัดลอกค่าคอนฟิกจาก **หัวข้อที่ 2** ในเอกสารนี้ไปวาง
 3. **รันคำสั่ง `npm install`** และ `npm run dev`
 4. **หากเป็น AI Assistant ตัวใหม่:** เพียงบอก AI ว่า *"ให้อ่านไฟล์ `PROJECT_SYSTEM_NOTE.md` ก่อนเริ่มทำงาน"* AI จะเข้าใจภาพรวม สถาปัตยกรรม ฐานข้อมูล และสามารถพัฒนาต่อได้ทันทีโดยไม่มีข้อผิดพลาดครับ
+
+---
+
+## 11. บันทึกการพัฒนาและสรุปฟีเจอร์ล่าสุด (อัปเดต 6 พ.ย. – 2 ธ.ค. 2026)
+
+ส่วนนี้สรุปการเปลี่ยนแปลงสำคัญทั้งหมดจากการพัฒนาต่อเนื่อง เพื่อให้แชทใหม่/ผู้พัฒนาเข้าใจสถานะปัจจุบันของโค้ดครบถ้วน:
+
+### 11.1 ระบบคลังแยก 5 หมวดเด็ดขาด (`classifyProductWarehouse` ใน `src/lib/inventoryService.ts`)
+- **`/products`** (`STONE_SALE`): หินขายปกติ (แสดงป้ายน้ำหนัก, การ์ดขายแล้วเบลอ + `SOLD` Overlay, รองรับฟิลเตอร์ `PREP` สำหรับงานรอกรอกข้อมูล)
+- **`/stone-freebies`** (`STONE_FREEBIE`): คลังหินของแถม (`GIFT-*` ของหิน หรือหินแตกที่กดแปลงเป็นของแถม)
+- **`/freebies`** (`GIFT_NON_STONE`): คลังของแถมอื่นๆ / ถุงผ้า / แม็กเน็ต / ฟิกเกอร์ (`GIFT-POUCH-*`, `GIFT-MAG-*`, ฯลฯ)
+- **`/packaging`** (`PACKAGING`): กล่องพัสดุ ถุงซิปล็อค ถุงฝากาว การ์ดขอบคุณ (`PKG-*`) พร้อมระบบตัดสต็อกอัตโนมัติตอนปิดกล่อง
+- **`/stands`** (`STAND`): ขาตั้งอะคริลิค & ฐานวางลูกแก้ว (`STN-*` จำนวน 29 รายการหลัก) พร้อมเชื่อมรูปสลิปค่าใช้จ่าย
+
+### 11.2 การรับหินเข้าสต็อก & แก้ไขสินค้า (`/products/new`, `/products`, `src/components/BulkPieceRows.tsx`)
+- **Quick Photo Draft (`QUICK_PHOTO`):** ถ่ายรูปหินลงสต็อกแบบรวดเร็วเป็นสถานะ `PREP` (`DRAFT-YYMM-NNN`) แล้วมาคลิก **"ใส่ข้อมูล →"** ใน `/products` ภายหลัง
+- **Section 1 เหมือนกันทั้งเพิ่มและแก้ไข (`1. อ้างอิงล็อตสินค้า & รหัส SKU`):** เลือกล็อต + รูปทรง (`Shape`) + ชนิดหิน (`Stone Type`) แล้วสร้าง `SKU` (`generateSmartSku` / `generateGiftSku`), ซิงค์ `ชื่อสินค้า / ผลึกหิน (Product Name)` (`buildAutoProductName`), และซิงค์ `storage_location` อัตโนมัติเหมือนกันทั้ง 2 หน้า
+- **โหมดหลายชิ้น (`BULK`) แบบเท่ากัน vs ไม่เท่ากัน:**
+  - เมื่อเลือก `หลายชิ้น (Bulk)` จำนวนปรับเริ่มต้นเป็น `2`
+  - **เท่ากัน:** เก็บ 1 SKU (`item_type = 'BULK'`, ระบุจำนวน `qty_on_hand`)
+  - **ไม่เท่ากัน (`BulkPieceRows` + `DimensionInputs compact`):** สร้างรหัส SKU ไม่ซ้ำเรียงลงมาตามจำนวน (`generateSequentialSkus`) พร้อมช่องแยก **น้ำหนัก (g) + ไซส์แยกช่อง `x` (`cm`) + ราคาทุน / ราคาขาย / ราคาต่ำสุด** ต่อชิ้น บันทึกแยกเป็น `UNIQUE` รายชิ้น
+
+### 11.3 ระบบเปิดบิล ขนส่ง และบัญชี P&L (`/orders`, `src/app/api/orders/route.ts`)
+- **FlowAccount-Style Status:** สร้างบิลเป็น `PENDING` หรือ `OPEN_BOX` (เปิดกล่องสะสมยอดส่งฟรี), มี Modal รับชำระเงิน+อัปโหลดสลิป (`PAID`), และปุ่มรีเซ็ตกลับ `PENDING`
+- **เลขพัสดุและค่าส่งจริง (`shipping_cost`):** ถอดช่องเลขพัสดุออกจาก Modal เปิด/แก้ไขบิล โดยให้กรอกพร้อม **ค่าส่งจริง** ในหน้ารายการบิล/Batch Scan/Packing แล้วนำ `shipping_cost` ไปหักออกจากกำไร (`profit`)
+- **เรียงบิลตามวันที่ (`order_date`):** Backend และหน้า `/orders` เรียงตาม `order_date DESC` (และเวลาสร้าง `created_at DESC`) พร้อมปุ่มสลับ `ล่าสุด ↓ / เก่าสุด ↑` และช่องเลือก `วันที่เปิดบิล *` ใน Modal
+
+### 11.4 สตูดิโอแพ็กของ & อัดวิดีโอ (`/packing`, `/packing/camera`)
+- สแกนบาร์โค้ดตรวจของลงกล่องแบบเรียลไทม์ + เลือกใช้กล้องมือถือผ่าน QR Code (WebRTC)
+- อัปโหลดคลิปตรงเข้า Cloudflare R2 ผ่าน Presigned URL (`/api/upload-presigned`) เพื่อรองรับไฟล์ใหญ่เกินลิมิต Vercel 4.5MB
+- Card Picker เพิ่มของแถม / ขาตั้งลงกล่องพร้อมคำนวณต้นทุนเข้าบิล
+- **ปิดเสียงไมค์เป็นค่าเริ่มต้น (`isMicEnabled = false`):** ส่งเฉพาะ Video Track เข้า `MediaRecorder` (`new MediaStream(stream.getVideoTracks())`) เพื่อไม่ให้มีเสียงติดในคลิปแพ็คของ (มีปุ่มกดเปิดเสียงได้ถ้าต้องการ)
+
+### 11.5 ระบบความปลอดภัย การพิมพ์ NIIMBOT และการตั้งค่า (`/login`, `/settings`)
+- **Passcode Gate (`src/middleware.ts`, `src/lib/passcodeAuth.ts`):** ล็อคหน้าเว็บด้วย Cookie `vivida_auth` ใช้ค่า `process.env.SITE_PASSCODE` และ fallback ไปยังรหัสเดิม `'0654182699'` หากยังไม่ได้ตั้ง Environment Variable บน Vercel
+- **NIIMBOT B21 Pro / Printer (`src/lib/niimbot*`, `BarcodePrintModal`):** รองรับพิมพ์ผ่าน Web Bluetooth/USB, โหมดแบ่งครึ่ง 4×1.5 cm, อ่าน RFID ม้วนสติ๊กเกอร์ และเชื่อม Cloud Setting บน R2
+- **การตั้งค่า & แจ้งเตือน (`/settings`):** เพิ่ม/แก้ชนิดหินและรูปทรงแบบ Sync ข้ามเครื่องบน R2 และเลือกสินค้ารายชิ้นสำหรับ Low-Stock Alerts
+- **UI & Dashboard (`/`):** ปรับดีไซน์แนว Minimal ทุกหน้า, หน้าแรกเป็น Analytics Dashboard, การ์ด `SOLD` เบลอพร้อมตัวหนังสือ `SOLD` ขนาดใหญ่
+
+### 11.6 สถานะไฟล์ล่าสุดใน `/Users/mookycrg/Desktop/Crystal` (ณ วันที่ 2 ธ.ค. 2026 เวลา 00:19)
+- Commit บน `origin/main` ล่าสุดที่ push แล้ว: `8c07c32`
+- ไฟล์ที่แก้ไขบันทึกลงดิสก์แล้วและ **รอ `git commit` + `git push origin main`** จาก `/Users/mookycrg/Desktop/Crystal`:
+  - `src/app/packing/page.tsx` (อัดคลิปแพ็คของปิดเสียงไมค์เป็นค่าเริ่มต้น)
+  - `src/app/api/orders/route.ts` & `src/app/orders/page.tsx` (เรียงบิลขายตาม `order_date` + ช่องเลือก `วันที่เปิดบิล *`)
+  - `README.md` & `PROJECT_SYSTEM_NOTE.md` (อัปเดตเอกสารส่งต่อฉบับนี้)

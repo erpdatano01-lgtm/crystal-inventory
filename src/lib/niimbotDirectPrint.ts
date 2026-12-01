@@ -1460,8 +1460,9 @@ async function sendNiimbotPage(
         effectiveHeight = Math.min(30, heightDots);
     }
 
-    // Match SetPageSize (0x13) height to the exact number of rows sent (0..effectiveHeight-1)
-    const reportedPageHeight = Math.max(1, effectiveHeight);
+    // Report full physical label height in SetPageSize (0x13) and pad trailing blank rows with 0x84
+    // so the final sheet always feeds completely to the bottom edge before PrintEnd (0xF3).
+    const reportedPageHeight = Math.max(1, heightDots);
     const useV4 = isV4Protocol();
     logTrace(`sendNiimbotPage: w=${widthDots}, h=${heightDots}, eff=${effectiveHeight}, v4=${useV4}, copies=${copies}`);
 
@@ -1612,35 +1613,60 @@ async function sendNiimbotPage(
         }
     }
 
-    logTrace(`sendNiimbotPage: packaged ${packets.length} packets for rows 0..${effectiveHeight - 1}`);
+    // Pad remaining trailing blank rows (effectiveHeight .. heightDots - 1) with 0x84 packets
+    // so transmitted row count matches reportedPageHeight 100% and the last sheet feeds completely.
+    while (y < reportedPageHeight) {
+        const blankCount = Math.min(250, reportedPageHeight - y);
+        packets.push(
+            buildNiimbotPacket(0x84, [
+                (y >> 8) & 0xff,
+                y & 0xff,
+                blankCount & 0xff,
+            ])
+        );
+        y += blankCount;
+    }
 
-    // 5. Send packets sequentially with paced delay
-    // 10ms (BLE) / 2ms (USB) guarantees macOS CoreBluetooth doesn't drop packets during burst
-    const paceMs = currentTransport === 'bluetooth' ? 10 : 2;
-    for (const pkt of packets) {
-        await sendRawPacket(pkt);
+    logTrace(`sendNiimbotPage: packaged ${packets.length} packets for rows 0..${reportedPageHeight - 1} (content=${effectiveHeight})`);
+
+    // 5. Send packets sequentially with paced delay & periodic BLE breather
+    const paceMs = currentTransport === 'bluetooth' ? 12 : 2;
+    for (let idx = 0; idx < packets.length; idx++) {
+        await sendRawPacket(packets[idx]);
         await sleep(paceMs);
+        if (currentTransport === 'bluetooth' && (idx + 1) % 40 === 0) {
+            await sleep(25);
+        }
     }
 
     // 6. PageEnd / jcSetPageTerminal (0xE3, [0x01]) -> expects 0xE4
     // Allow printhead line-buffer to finish burning bottom rows before sending page terminal
-    await sleep(160);
+    await sleep(220);
     // V4 hardware feed and burn can take up to 2-3 seconds, allow up to 10000ms
     const pageEndAck = await sendCommandWaitAck(0xe3, [0x01], [0xe4, 0xdb], 10000);
     logTrace(`PageEnd 0xE3 ACK: ${pageEndAck ? '0x' + pageEndAck.cmd.toString(16) : 'timeout'}`);
 
-    // 7. Wait for physical printhead to finish feeding/printing copies (poll 0xA3 -> 0xB3 as in cPrinterV5::commitJob @ 0x101004)
-    const maxWaitIterations = Math.min(30, 8 * copies);
+    // 7. Wait for physical printhead to finish feeding/printing all copies (poll 0xA3 -> 0xB3)
+    // Scale timeout proportionally with copies and require 2 consecutive confirmations
+    // plus a short settle delay so PrintEnd (0xF3) never cuts off the bottom ~1cm of the last sheet.
+    const maxWaitIterations = Math.max(18, Math.min(200, 14 * copies));
+    let consecutiveDone = 0;
     for (let poll = 0; poll < maxWaitIterations; poll++) {
-        await sleep(180);
-        const statusPkt = await sendCommandWaitAck(0xa3, [0x01], [0xb3, 0xdb], 250);
+        await sleep(200);
+        const statusPkt = await sendCommandWaitAck(0xa3, [0x01], [0xb3, 0xdb], 300);
         if (statusPkt && statusPkt.cmd === 0xb3 && statusPkt.data.length >= 2) {
             const printedCopies = (statusPkt.data[0] << 8) | statusPkt.data[1];
             if (printedCopies >= copies) {
-                break;
+                consecutiveDone++;
+                if (consecutiveDone >= 2) {
+                    break;
+                }
+            } else {
+                consecutiveDone = 0;
             }
         }
     }
+    await sleep(Math.min(1000, 400 + copies * 60));
 }
 
 /**
@@ -1719,12 +1745,13 @@ export async function printDirectToNiimbotB2Pro(
             totalPages,
             `พิมพ์แล้ว ${printedSoFar}/${totalPages} ${unitLabel}`
         );
-        await sleep(80);
+        await sleep(180);
     }
 
     // 3. PrintEnd / jcSetPrintTerminal (0xF3, [0x01] -> expects 0xF4)
-    await sleep(100);
-    const printEndAck = await sendCommandWaitAck(0xf3, [0x01], [0xf4, 0xdb], 600);
+    // Wait briefly so the final sheet completes physical feed/burn before closing the job
+    await sleep(450);
+    const printEndAck = await sendCommandWaitAck(0xf3, [0x01], [0xf4, 0xdb], 2500);
     logTrace(`PrintEnd 0xF3 ACK: ${printEndAck ? '0x' + printEndAck.cmd.toString(16) : 'timeout'}`);
 
     // B21 Pro post-print guard: send one-way Heartbeat (0xDC, [0x01]) to absorb trailing BLE drop
