@@ -3,16 +3,21 @@
 import React, { useEffect, useRef, useState, Suspense, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
+  AlertCircle,
   Camera,
-  RefreshCw,
-  Wifi,
-  WifiOff,
+  CheckCircle2,
+  FlipHorizontal,
+  Maximize2,
   Mic,
   MicOff,
-  FlipHorizontal,
-  AlertCircle,
-  CheckCircle2,
+  Minimize2,
   Radio,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Sliders,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   DEFAULT_PACKING_ROOM,
@@ -20,23 +25,62 @@ import {
   startLiveVideoSender,
 } from '@/lib/measureWebRtc';
 
+type RotationDeg = 0 | 90 | 180 | 270;
+
 function RemoteCameraContent() {
   const searchParams = useSearchParams();
   const roomId =
     (searchParams.get('room') || DEFAULT_PACKING_ROOM).trim().toUpperCase() ||
     DEFAULT_PACKING_ROOM;
 
+  const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const stopSenderRef = useRef<(() => void) | null>(null);
+  const transformCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const transformRafRef = useRef<number | null>(null);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [orientationMode, setOrientationMode] = useState<'landscape' | 'portrait'>('landscape');
+  const [rotationDeg, setRotationDeg] = useState<RotationDeg>(0);
+  const [mirrorX, setMirrorX] = useState<boolean>(false);
   const [micEnabled, setMicEnabled] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [status, setStatus] = useState<StreamLinkStatus>('idle');
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const rotationRef = useRef<RotationDeg>(0);
+  const mirrorRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    rotationRef.current = rotationDeg;
+  }, [rotationDeg]);
+
+  useEffect(() => {
+    mirrorRef.current = mirrorX;
+  }, [mirrorX]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = () => setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreen, orientationMode]);
+
+  const stopTransformLoop = useCallback(() => {
+    if (transformRafRef.current !== null) {
+      cancelAnimationFrame(transformRafRef.current);
+      transformRafRef.current = null;
+    }
+  }, []);
+
   const cleanup = useCallback(() => {
+    stopTransformLoop();
     if (stopSenderRef.current) {
       stopSenderRef.current();
       stopSenderRef.current = null;
@@ -48,15 +92,69 @@ function RemoteCameraContent() {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-  }, []);
+  }, [stopTransformLoop]);
 
   useEffect(() => {
     return () => cleanup();
   }, [cleanup]);
 
+  // Build an optional rotated/mirrored outgoing stream so Mac receives the chosen orientation
+  const buildOutgoingStream = useCallback(
+    (rawStream: MediaStream, rot: RotationDeg, mir: boolean): MediaStream => {
+      stopTransformLoop();
+      if (rot === 0 && !mir) {
+        return rawStream;
+      }
+      const video = videoRef.current;
+      if (!video) return rawStream;
+      if (!transformCanvasRef.current) {
+        transformCanvasRef.current = document.createElement('canvas');
+      }
+      const canvas = transformCanvasRef.current;
+      if (typeof canvas.captureStream !== 'function') {
+        return rawStream;
+      }
+
+      const drawFrame = () => {
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const curRot = rotationRef.current;
+        const curMir = mirrorRef.current;
+        const sideways = curRot === 90 || curRot === 270;
+        const tw = sideways ? vh : vw;
+        const th = sideways ? vw : vh;
+
+        if (canvas.width !== tw || canvas.height !== th) {
+          canvas.width = tw;
+          canvas.height = th;
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx && video.readyState >= 2) {
+          ctx.save();
+          ctx.clearRect(0, 0, tw, th);
+          ctx.translate(tw / 2, th / 2);
+          if (curMir) ctx.scale(-1, 1);
+          if (curRot !== 0) ctx.rotate((curRot * Math.PI) / 180);
+          ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
+          ctx.restore();
+        }
+        transformRafRef.current = requestAnimationFrame(drawFrame);
+      };
+      drawFrame();
+
+      const outStream = canvas.captureStream(30);
+      rawStream.getAudioTracks().forEach((t) => outStream.addTrack(t));
+      return outStream;
+    },
+    [stopTransformLoop]
+  );
+
   const startStreaming = async (
     facing: 'environment' | 'user' = facingMode,
-    useMic = micEnabled
+    useMic = micEnabled,
+    orient: 'landscape' | 'portrait' = orientationMode,
+    rot: RotationDeg = rotationDeg,
+    mir: boolean = mirrorX
   ) => {
     cleanup();
     setStatus('connecting');
@@ -70,11 +168,14 @@ function RemoteCameraContent() {
         );
       }
 
+      const idealW = orient === 'landscape' ? 1280 : 720;
+      const idealH = orient === 'landscape' ? 720 : 1280;
+
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: idealW },
+          height: { ideal: idealH },
           frameRate: { ideal: 30 },
         },
         audio: useMic,
@@ -86,8 +187,9 @@ function RemoteCameraContent() {
         await videoRef.current.play().catch(() => {});
       }
 
+      const outgoing = buildOutgoingStream(stream, rot, mir);
       stopSenderRef.current = startLiveVideoSender(
-        stream,
+        outgoing,
         roomId,
         (st, msg) => {
           setStatus(st);
@@ -102,51 +204,121 @@ function RemoteCameraContent() {
     }
   };
 
+  const isSideways = rotationDeg === 90 || rotationDeg === 270;
+  const transformParts: string[] = [];
+  if (mirrorX) transformParts.push('scaleX(-1)');
+  if (rotationDeg !== 0) transformParts.push(`rotate(${rotationDeg}deg)`);
+  const videoTransform = transformParts.length > 0 ? transformParts.join(' ') : undefined;
+  const videoStyle: React.CSSProperties =
+    isSideways && stageSize.w > 0 && stageSize.h > 0
+      ? {
+          width: `${stageSize.h}px`,
+          height: `${stageSize.w}px`,
+          maxWidth: 'none',
+          maxHeight: 'none',
+          transform: videoTransform,
+        }
+      : { transform: videoTransform };
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-white flex flex-col justify-between p-4 select-none">
+    <div
+      className={`min-h-screen bg-zinc-950 text-white flex flex-col justify-between select-none ${
+        isFullscreen ? 'p-0' : 'p-3.5 sm:p-4'
+      }`}
+    >
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl p-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0">
-            <Radio className="w-4 h-4 text-emerald-400" />
+      {!isFullscreen && (
+        <div className="flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl p-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0">
+              <Radio className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold tracking-tight truncate">
+                Vivida Packing Live Camera
+              </p>
+              <p className="text-[11px] font-mono text-zinc-400">
+                ห้อง: {roomId} · {orientationMode === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold tracking-tight truncate">
-              Vivida Packing Live Camera
-            </p>
-            <p className="text-[11px] font-mono text-zinc-400">ห้อง: {roomId}</p>
+
+          <div className="shrink-0 flex items-center gap-1.5">
+            {status === 'connected' ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>กำลังแชร์สด</span>
+              </span>
+            ) : status === 'waiting' || status === 'connecting' ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-medium">
+                <Wifi className="w-3.5 h-3.5 animate-pulse" />
+                <span>รอ Mac รับ...</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-400 text-[11px] font-medium">
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>ยังไม่เริ่ม</span>
+              </span>
+            )}
           </div>
         </div>
+      )}
 
-        <div className="shrink-0">
-          {status === 'connected' ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>กำลังส่งภาพสด</span>
-            </span>
-          ) : status === 'waiting' || status === 'connecting' ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] font-medium">
-              <Wifi className="w-3.5 h-3.5 animate-pulse" />
-              <span>รอ Mac รับสัญญาณ...</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-400 text-[11px] font-medium">
-              <WifiOff className="w-3.5 h-3.5" />
-              <span>ยังไม่เริ่ม</span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Camera Preview */}
-      <div className="relative flex-1 my-3 rounded-2xl overflow-hidden bg-black border border-zinc-800 flex items-center justify-center">
+      {/* Camera Preview Stage */}
+      <div
+        ref={stageRef}
+        className={`relative flex-1 bg-black flex items-center justify-center overflow-hidden ${
+          isFullscreen ? 'w-full h-screen' : 'my-3 rounded-2xl border border-zinc-800'
+        }`}
+      >
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className="w-full h-full object-cover"
+          style={videoStyle}
+          className={isSideways ? 'object-contain shrink-0' : 'w-full h-full object-contain'}
         />
+
+        {/* Fullscreen Floating Exit & Quick Flip Controls */}
+        {isFullscreen && (
+          <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const nextRot = ((rotationDeg + 90) % 360) as RotationDeg;
+                setRotationDeg(nextRot);
+                if (status !== 'idle') startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-900/85 border border-white/15 text-xs font-medium flex items-center gap-1"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>{rotationDeg}°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextMir = !mirrorX;
+                setMirrorX(nextMir);
+                if (status !== 'idle') startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 ${
+                mirrorX ? 'bg-white text-zinc-900 border-white' : 'bg-zinc-900/85 border-white/15'
+              }`}
+            >
+              <FlipHorizontal className="w-3.5 h-3.5" />
+              <span>สลับข้าง</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-3 py-1.5 rounded-lg bg-white text-zinc-900 text-xs font-semibold flex items-center gap-1"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>ย่อจอ</span>
+            </button>
+          </div>
+        )}
 
         {status !== 'idle' && status !== 'error' && statusMsg && (
           <div className="absolute bottom-3 left-3 right-3 bg-zinc-950/80 backdrop-blur-sm border border-white/10 rounded-xl px-3 py-2 text-[11px] text-zinc-200 text-center">
@@ -160,18 +332,18 @@ function RemoteCameraContent() {
               <Camera className="w-7 h-7 text-emerald-400" />
             </div>
             <div className="space-y-1 max-w-xs">
-              <h2 className="text-base font-semibold">ส่งวิดีโอสดเข้าหน้าแพ็คของบน Mac</h2>
+              <h2 className="text-base font-semibold">แชร์ภาพกล้องสดเข้า Mac</h2>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                กดปุ่มด้านล่างเพื่อเปิดกล้องหลัง แล้วบน Mac กด &ldquo;รับสัญญาณกล้องสด&rdquo; ภาพจะเชื่อมต่อกันทันที
+                กดปุ่มด้านล่างเพื่อเปิดกล้อง แล้วบน Mac กด &ldquo;รอรับภาพสด (Mac)&rdquo; ได้ทันทีโดยไม่ต้องสแกน QR
               </p>
             </div>
             <button
               type="button"
-              onClick={() => startStreaming(facingMode, micEnabled)}
+              onClick={() => startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)}
               className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition flex items-center gap-2"
             >
               <Radio className="w-4 h-4" />
-              <span>เปิดกล้อง &amp; ส่งภาพสดเข้า Mac</span>
+              <span>เปิดกล้อง &amp; แชร์ภาพสดเข้า Mac</span>
             </button>
           </div>
         )}
@@ -183,7 +355,7 @@ function RemoteCameraContent() {
             <p className="text-xs text-zinc-300 max-w-xs">{errorMsg}</p>
             <button
               type="button"
-              onClick={() => startStreaming(facingMode, micEnabled)}
+              onClick={() => startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)}
               className="px-5 py-2.5 rounded-xl bg-white text-zinc-900 font-semibold text-xs"
             >
               ลองใหม่อีกครั้ง
@@ -192,45 +364,119 @@ function RemoteCameraContent() {
         )}
       </div>
 
-      {/* Bottom Controls */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            const next = facingMode === 'environment' ? 'user' : 'environment';
-            setFacingMode(next);
-            if (status !== 'idle') startStreaming(next, micEnabled);
-          }}
-          className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
-        >
-          <FlipHorizontal className="w-4 h-4" />
-          <span>{facingMode === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
-        </button>
+      {/* Bottom Controls (Landscape/Portrait, Rotate 90°, Mirror, Flip Camera, Mic, Fullscreen) */}
+      {!isFullscreen && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 space-y-2">
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const nextOrient = orientationMode === 'landscape' ? 'portrait' : 'landscape';
+                setOrientationMode(nextOrient);
+                if (status !== 'idle') {
+                  startStreaming(facingMode, micEnabled, nextOrient, rotationDeg, mirrorX);
+                }
+              }}
+              className="py-2 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>{orientationMode === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            const nextMic = !micEnabled;
-            setMicEnabled(nextMic);
-            if (status !== 'idle') startStreaming(facingMode, nextMic);
-          }}
-          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
-            micEnabled ? 'bg-white text-zinc-900' : 'bg-zinc-800 text-zinc-300'
-          }`}
-        >
-          {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-          <span>{micEnabled ? 'เปิดไมค์' : 'ปิดไมค์'}</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextRot = ((rotationDeg + 90) % 360) as RotationDeg;
+                setRotationDeg(nextRot);
+                if (status !== 'idle') {
+                  startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
+                }
+              }}
+              className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                rotationDeg !== 0
+                  ? 'bg-white text-zinc-900'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span className="tabular-nums">หมุน {rotationDeg}°</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => startStreaming(facingMode, micEnabled)}
-          className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-        >
-          <RefreshCw className="w-4 h-4" />
-          <span>เชื่อมใหม่</span>
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextMir = !mirrorX;
+                setMirrorX(nextMir);
+                if (status !== 'idle') {
+                  startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
+                }
+              }}
+              className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                mirrorX
+                  ? 'bg-white text-zinc-900'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+              }`}
+            >
+              <FlipHorizontal className="w-3.5 h-3.5" />
+              <span>สลับข้าง</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = facingMode === 'environment' ? 'user' : 'environment';
+                setFacingMode(next);
+                if (status !== 'idle') {
+                  startStreaming(next, micEnabled, orientationMode, rotationDeg, mirrorX);
+                }
+              }}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{facingMode === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextMic = !micEnabled;
+                setMicEnabled(nextMic);
+                if (status !== 'idle') {
+                  startStreaming(facingMode, nextMic, orientationMode, rotationDeg, mirrorX);
+                }
+              }}
+              className={`py-2.5 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                micEnabled ? 'bg-white text-zinc-900' : 'bg-zinc-800 text-zinc-300'
+              }`}
+            >
+              {micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(true)}
+              aria-label="ขยายเต็มจอ"
+              className="py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium flex items-center justify-center gap-1"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>เต็มจอ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)
+              }
+              className="py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>เชื่อมใหม่</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

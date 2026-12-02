@@ -68,15 +68,22 @@ export interface TrackedBarcodeOverlay {
   detectedAt: number;
 }
 
+export type VideoRotationDeg = 0 | 90 | 180 | 270;
+
 export interface CoverTransform {
   toScreen: (pt: Vec2) => Vec2;
 }
 
-export function getVideoCoverTransform(
+export function getVideoScreenTransform(
   video: HTMLVideoElement,
   canvas: HTMLCanvasElement,
   frameW: number,
-  frameH: number
+  frameH: number,
+  opts?: {
+    fit?: 'cover' | 'contain';
+    rotationDeg?: VideoRotationDeg;
+    mirrorX?: boolean;
+  }
 ): CoverTransform | null {
   if (!video.videoWidth || !video.videoHeight || !frameW || !frameH) return null;
   const cw = canvas.clientWidth;
@@ -85,15 +92,45 @@ export function getVideoCoverTransform(
 
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  const scale = Math.max(cw / vw, ch / vh);
-  const offsetX = (cw - vw * scale) / 2;
-  const offsetY = (ch - vh * scale) / 2;
+  const rotationDeg = opts?.rotationDeg ?? 0;
+  const mirrorX = opts?.mirrorX ?? false;
+  const isRotatedSideways = rotationDeg === 90 || rotationDeg === 270;
+  const fit = isRotatedSideways ? 'contain' : opts?.fit ?? 'cover';
+
+  const boxW = isRotatedSideways ? ch : cw;
+  const boxH = isRotatedSideways ? cw : ch;
+  const scale =
+    fit === 'cover' ? Math.max(boxW / vw, boxH / vh) : Math.min(boxW / vw, boxH / vh);
+  const dispW = vw * scale;
+  const dispH = vh * scale;
 
   return {
-    toScreen: (pt: Vec2): Vec2 => ({
-      x: (pt.x / frameW) * vw * scale + offsetX,
-      y: (pt.y / frameH) * vh * scale + offsetY,
-    }),
+    toScreen: (pt: Vec2): Vec2 => {
+      const x0 = (pt.x / frameW - 0.5) * dispW;
+      const y0 = (pt.y / frameH - 0.5) * dispH;
+
+      let rx = x0;
+      let ry = y0;
+      if (rotationDeg === 90) {
+        rx = -y0;
+        ry = x0;
+      } else if (rotationDeg === 180) {
+        rx = -x0;
+        ry = -y0;
+      } else if (rotationDeg === 270) {
+        rx = y0;
+        ry = -x0;
+      }
+
+      if (mirrorX) {
+        rx = -rx;
+      }
+
+      return {
+        x: cw / 2 + rx,
+        y: ch / 2 + ry,
+      };
+    },
   };
 }
 
@@ -287,13 +324,27 @@ export interface BarcodeArOverlayOptions {
   autoScanEnabled: boolean;
   prefersReducedMotion: boolean;
   nowMs: number;
+  fit?: 'cover' | 'contain';
+  rotationDeg?: VideoRotationDeg;
+  mirrorX?: boolean;
 }
 
 const TRACK_TTL_MS = 1450;
 const TRACK_FADE_MS = 450;
 
 export function renderBarcodeArOverlay(opts: BarcodeArOverlayOptions): void {
-  const { video, canvas, tracked, guidanceText, autoScanEnabled, prefersReducedMotion, nowMs } = opts;
+  const {
+    video,
+    canvas,
+    tracked,
+    guidanceText,
+    autoScanEnabled,
+    prefersReducedMotion,
+    nowMs,
+    fit = 'cover',
+    rotationDeg = 0,
+    mirrorX = false,
+  } = opts;
   const cw = canvas.clientWidth;
   const ch = canvas.clientHeight;
   if (!cw || !ch) return;
@@ -385,7 +436,13 @@ export function renderBarcodeArOverlay(opts: BarcodeArOverlayOptions): void {
   // 2. Live AR Tracked Barcode Quad + Non-Occluding Micro-Pill
   if (tracked && activeAlpha > 0.02) {
     const palette = TONE_PALETTE[tracked.tone];
-    const xform = getVideoCoverTransform(video, canvas, tracked.frameWidth, tracked.frameHeight);
+    const xform = getVideoScreenTransform(
+      video,
+      canvas,
+      tracked.frameWidth,
+      tracked.frameHeight,
+      { fit, rotationDeg, mirrorX }
+    );
     let screenPts: Vec2[] = [];
 
     if (xform && tracked.corners.length >= 3) {

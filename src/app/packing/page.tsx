@@ -19,6 +19,7 @@ import {
   DetectedBarcodeHit,
   PackingScannerWindow,
   TrackedBarcodeOverlay,
+  VideoRotationDeg,
   ZXingReaderInstance,
   detectBarcodeFrame,
   renderBarcodeArOverlay,
@@ -43,18 +44,21 @@ import {
   CloudOff,
   Copy,
   Download,
+  FlipHorizontal,
   Gem,
   Gift,
   Layers,
   Loader2,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Package,
   Play,
   QrCode,
   Radio,
-  RefreshCw,
   RotateCcw,
+  RotateCw,
   ScanLine,
   Search,
   Share2,
@@ -145,6 +149,10 @@ export default function PackingPage() {
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment');
   const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<'16-9' | '9-16'>('16-9');
+  const [videoRotation, setVideoRotation] = useState<VideoRotationDeg>(0);
+  const [mirrorX, setMirrorX] = useState<boolean>(false);
+  const [isFullscreenStage, setIsFullscreenStage] = useState<boolean>(false);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('auto');
@@ -153,8 +161,7 @@ export default function PackingPage() {
   const [lastDetectedCode, setLastDetectedCode] = useState<string | null>(null);
   const [activeScanEngine, setActiveScanEngine] = useState<'native' | 'zxing' | 'loading'>('loading');
 
-  // Live WebRTC Camera Sync (matches /measure 1-tap Receiver & Sender)
-  const [showRemoteQrModal, setShowRemoteQrModal] = useState(false);
+  // Live WebRTC Camera Sync (matches /measure 1-tap Receiver & Sender — zero QR required)
   const [remoteRoomId, setRemoteRoomId] = useState<string>(DEFAULT_PACKING_ROOM);
   const [receiverStatus, setReceiverStatus] = useState<StreamLinkStatus>('idle');
   const [receiverMsg, setReceiverMsg] = useState<string>('');
@@ -184,6 +191,7 @@ export default function PackingPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // DOM & Engine Refs
+  const stageContainerRef = useRef<HTMLDivElement>(null);
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
   const arOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -219,6 +227,9 @@ export default function PackingPage() {
   const shippingCostInputRef = useRef<string>('');
   const soundEnabledRef = useRef<boolean>(true);
   const autoScanEnabledRef = useRef<boolean>(true);
+  const videoRotationRef = useRef<VideoRotationDeg>(0);
+  const mirrorXRef = useRef<boolean>(false);
+  const isFullscreenStageRef = useRef<boolean>(false);
   const packingStepRef = useRef<PackingStep>('STEP_1_SCAN_ORDER');
   const selectedOrderRef = useRef<Order | null>(null);
   const ordersRef = useRef<Order[]>([]);
@@ -266,6 +277,41 @@ export default function PackingPage() {
   useEffect(() => {
     autoScanEnabledRef.current = autoScanEnabled;
   }, [autoScanEnabled]);
+
+  useEffect(() => {
+    videoRotationRef.current = videoRotation;
+  }, [videoRotation]);
+
+  useEffect(() => {
+    mirrorXRef.current = mirrorX;
+  }, [mirrorX]);
+
+  useEffect(() => {
+    isFullscreenStageRef.current = isFullscreenStage;
+  }, [isFullscreenStage]);
+
+  // Track stage container size so 90°/270° rotated video fits cleanly with zero overflow
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateSize = () => {
+      setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFullscreenStage, aspectRatio]);
+
+  // Close fullscreen stage with Escape key
+  useEffect(() => {
+    if (!isFullscreenStage) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreenStage(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFullscreenStage]);
 
   useEffect(() => {
     packingStepRef.current = packingStep;
@@ -586,13 +632,15 @@ export default function PackingPage() {
     async (
       facing: 'user' | 'environment' = cameraFacing,
       overrideDeviceId?: string,
-      overrideMic?: boolean
+      overrideMic?: boolean,
+      overrideAspect?: '16-9' | '9-16'
     ): Promise<MediaStream | null> => {
       // If a camera init is already running with default params, await it instead of racing
       if (
         cameraStartPromiseRef.current &&
         overrideDeviceId === undefined &&
-        overrideMic === undefined
+        overrideMic === undefined &&
+        overrideAspect === undefined
       ) {
         return cameraStartPromiseRef.current;
       }
@@ -603,6 +651,9 @@ export default function PackingPage() {
         const targetDeviceId =
           overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
         const useMic = overrideMic !== undefined ? overrideMic : isMicEnabled;
+        const targetAspect = overrideAspect !== undefined ? overrideAspect : aspectRatio;
+        const idealW = targetAspect === '16-9' ? 1280 : 720;
+        const idealH = targetAspect === '16-9' ? 720 : 1280;
 
         try {
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -615,13 +666,13 @@ export default function PackingPage() {
             targetDeviceId && targetDeviceId !== 'auto'
               ? {
                   deviceId: { exact: targetDeviceId },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
+                  width: { ideal: idealW },
+                  height: { ideal: idealH },
                 }
               : {
                   facingMode: { ideal: facing },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
+                  width: { ideal: idealW },
+                  height: { ideal: idealH },
                 };
 
           let stream: MediaStream;
@@ -635,7 +686,11 @@ export default function PackingPage() {
             if (targetDeviceId !== 'auto' && exactErr?.name === 'OverconstrainedError') {
               setSelectedDeviceId('auto');
               stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                video: {
+                  facingMode: { ideal: facing },
+                  width: { ideal: idealW },
+                  height: { ideal: idealH },
+                },
                 audio: useMic,
               });
             } else {
@@ -669,7 +724,7 @@ export default function PackingPage() {
       cameraStartPromiseRef.current = promise;
       return promise;
     },
-    [cameraFacing, isMicEnabled, refreshVideoDevices, selectedDeviceId, stopCamera]
+    [aspectRatio, cameraFacing, isMicEnabled, refreshVideoDevices, selectedDeviceId, stopCamera]
   );
 
   // Auto-start camera once on mount
@@ -679,25 +734,21 @@ export default function PackingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 1-Tap Live Video Receiver on Mac (identical pattern to /measure LiveRemoteReceiver)
+  // 1-Tap Live Video Receiver on Mac (identical pattern to /measure — zero QR needed)
   const startLiveReceiverMode = useCallback(
-    (room = DEFAULT_PACKING_ROOM, openQr = false) => {
+    (room = DEFAULT_PACKING_ROOM) => {
       stopCamera();
       setCameraError(null);
       setRemoteRoomId(room);
       setReceiverStatus('waiting');
       setReceiverMsg(
-        `เปิดรับสัญญาณห้อง ${room} แล้ว — กด "ส่งวิดีโอสดขึ้น Mac" บนมือถือได้เลย`
+        'เปิดรอรับภาพสดแล้ว — เปิดหน้านี้บนมือถือแล้วกดปุ่ม "แชร์กล้องสดขึ้น Mac" ได้เลย'
       );
-      if (openQr) setShowRemoteQrModal(true);
 
       stopReceiverRef.current = startLiveVideoReceiver(room, {
         onStatus: (st, msg) => {
           setReceiverStatus(st);
           if (msg) setReceiverMsg(msg);
-          if (st === 'connected') {
-            setShowRemoteQrModal(false);
-          }
           if (st === 'error' && msg) {
             setCameraError(msg);
           }
@@ -1340,7 +1391,9 @@ export default function PackingPage() {
       const work = workCanvasRef.current;
 
       if (video && overlay && video.readyState >= 2 && video.videoWidth > 0) {
-        // 1. Render crisp Retina AR canvas overlay every frame
+        // 1. Render crisp Retina AR canvas overlay every frame (rotation & mirror aware)
+        const rot = videoRotationRef.current;
+        const isSideways = rot === 90 || rot === 270;
         renderBarcodeArOverlay({
           video,
           canvas: overlay,
@@ -1349,6 +1402,9 @@ export default function PackingPage() {
           autoScanEnabled: autoScanEnabledRef.current,
           prefersReducedMotion: prefersReducedMotionRef.current,
           nowMs,
+          fit: isFullscreenStageRef.current || isSideways ? 'contain' : 'cover',
+          rotationDeg: rot,
+          mirrorX: mirrorXRef.current,
         });
 
         // 2. Throttled non-overlapping async barcode detection (~130ms)
@@ -2201,7 +2257,7 @@ ${trackStr}
                   </select>
                 )}
 
-                {/* 1-Tap Live Video Receiver on Mac (Same as /measure) */}
+                {/* 1-Tap Live Video Receiver on Mac (Zero QR) */}
                 <button
                   type="button"
                   onClick={() => {
@@ -2209,7 +2265,7 @@ ${trackStr}
                       stopRemoteCameraSession();
                       startCamera();
                     } else {
-                      startLiveReceiverMode(DEFAULT_PACKING_ROOM, false);
+                      startLiveReceiverMode(DEFAULT_PACKING_ROOM);
                     }
                   }}
                   className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
@@ -2219,19 +2275,19 @@ ${trackStr}
                       ? 'bg-amber-50 text-amber-800 border-amber-300'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   }`}
-                  title="รับสัญญาณภาพสดจากกล้องมือถือเข้า Mac โดยตรง (ห้อง PACKING-LIVE)"
+                  title="กดบน Mac เพื่อรอรับภาพสดจากกล้องมือถือโดยตรง"
                 >
                   <Radio className="w-3.5 h-3.5" />
                   <span>
                     {isRemoteCameraActive
                       ? 'รับภาพสดอยู่ (หยุด)'
                       : receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                      ? 'กำลังรอสัญญาณ...'
-                      : 'รับสัญญาณกล้องสด'}
+                      ? 'รอสัญญาณมือถือ...'
+                      : 'รอรับภาพสด (Mac)'}
                   </span>
                 </button>
 
-                {/* 1-Tap Live Broadcast from Mobile to Mac (Same as /measure) */}
+                {/* 1-Tap Live Broadcast from Mobile to Mac (Visible on Mobile & Desktop — Zero QR) */}
                 <button
                   type="button"
                   onClick={toggleLiveSenderMode}
@@ -2240,35 +2296,18 @@ ${trackStr}
                       ? 'bg-emerald-600 text-white border-emerald-600'
                       : senderStatus !== 'idle'
                       ? 'bg-amber-500 text-white border-amber-500'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                      : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800'
                   }`}
-                  title="กดบนมือถือเพื่อส่งภาพกล้องสดเข้า Mac ทันที (ไม่ต้องสแกน QR)"
+                  title="กดบนมือถือเพื่อแชร์ภาพกล้องสดเข้า Mac ทันที"
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
+                  <span>
                     {senderStatus === 'connected'
-                      ? 'กำลังส่งขึ้น Mac'
+                      ? 'กำลังแชร์ขึ้น Mac'
                       : senderStatus !== 'idle'
                       ? 'รอ Mac รับ...'
-                      : 'ส่งกล้องขึ้น Mac'}
+                      : 'แชร์กล้องขึ้น Mac'}
                   </span>
-                </button>
-
-                {/* Optional QR Pairing Shortcut */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (receiverStatus === 'idle' && !isRemoteCameraActive) {
-                      startLiveReceiverMode(DEFAULT_PACKING_ROOM, true);
-                    } else {
-                      setShowRemoteQrModal(true);
-                    }
-                  }}
-                  aria-label="แสดง QR เปิดกล้องบนมือถือเครื่องอื่น"
-                  title="แสดง QR สำหรับเปิดหน้ากล้องบนมือถือเครื่องอื่น"
-                  className="p-1.5 rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 hover:border-zinc-400 transition"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
                 </button>
 
                 {!isRemoteCameraActive && (
@@ -2285,6 +2324,58 @@ ${trackStr}
                   </button>
                 )}
 
+                {/* Orientation: Landscape 16:9 / Portrait 9:16 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextAspect = aspectRatio === '16-9' ? '9-16' : '16-9';
+                    setAspectRatio(nextAspect);
+                    if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
+                      startCamera(cameraFacing, selectedDeviceId, isMicEnabled, nextAspect);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
+                  title="สลับแนวนอน (16:9) หรือแนวตั้ง (9:16)"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>{aspectRatio === '16-9' ? 'แนวนอน' : 'แนวตั้ง'}</span>
+                </button>
+
+                {/* Rotate Video 90° Step */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVideoRotation((prev) => (((prev + 90) % 360) as VideoRotationDeg))
+                  }
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
+                    videoRotation !== 0
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                  }`}
+                  title="หมุนภาพทีละ 90°"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">
+                    {videoRotation === 0 ? 'หมุน' : `${videoRotation}°`}
+                  </span>
+                </button>
+
+                {/* Mirror / Flip Left-Right */}
+                <button
+                  type="button"
+                  onClick={() => setMirrorX((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
+                    mirrorX
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                  }`}
+                  title="สลับซ้าย-ขวา (กลับด้านภาพ)"
+                >
+                  <FlipHorizontal className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">สลับข้าง</span>
+                </button>
+
+                {/* Mic Toggle */}
                 <button
                   type="button"
                   onClick={() => {
@@ -2299,32 +2390,40 @@ ${trackStr}
                       startCamera(cameraFacing, selectedDeviceId, nextMic);
                     }
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
+                  aria-label={isMicEnabled ? 'ปิดไมโครโฟน' : 'เปิดไมโครโฟน'}
+                  className={`p-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
                     isMicEnabled
                       ? 'border-zinc-900 bg-zinc-900 text-white'
                       : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400'
                   }`}
+                  title={isMicEnabled ? 'กำลังอัดเสียงไมค์' : 'ปิดไมค์ (อัดเฉพาะภาพ)'}
                 >
                   {isMicEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                  <span className="hidden sm:inline">{isMicEnabled ? 'อัดเสียง' : 'ปิดไมค์'}</span>
                 </button>
 
+                {/* Fullscreen Toggle */}
                 <button
                   type="button"
-                  onClick={() => setAspectRatio(aspectRatio === '16-9' ? '9-16' : '16-9')}
-                  className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
+                  onClick={() => setIsFullscreenStage(true)}
+                  className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-800 hover:border-zinc-900 flex items-center gap-1.5 transition"
+                  title="ขยายเต็มจอเพื่อให้มองเห็นบาร์โค้ดและหินชัดขึ้น"
                 >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>{aspectRatio === '16-9' ? '16:9' : '9:16'}</span>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>เต็มจอ</span>
                 </button>
               </div>
             </div>
 
-            {/* Live AR Viewfinder Container */}
+            {/* Live AR Viewfinder Container (Seamless Embedded <-> Fullscreen Theater) */}
             <div
-              className={`relative bg-zinc-950 rounded-2xl overflow-hidden flex items-center justify-center transition-all ${
-                aspectRatio === '16-9' ? 'aspect-video w-full' : 'aspect-[9/16] max-w-sm mx-auto'
-              }`}
+              ref={stageContainerRef}
+              className={
+                isFullscreenStage
+                  ? 'fixed inset-0 z-50 bg-zinc-950 flex items-center justify-center overflow-hidden'
+                  : `relative bg-zinc-950 rounded-2xl overflow-hidden flex items-center justify-center transition-all ${
+                      aspectRatio === '16-9' ? 'aspect-video w-full' : 'aspect-[9/16] max-w-sm mx-auto'
+                    }`
+              }
             >
               {recordingState === 'recorded' && recordedVideoUrl ? (
                 <video
@@ -2336,13 +2435,41 @@ ${trackStr}
                 />
               ) : (
                 <>
-                  <video
-                    ref={videoPreviewRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className={`w-full h-full object-cover ${!isCameraActive ? 'hidden' : ''}`}
-                  />
+                  {(() => {
+                    const isSideways = videoRotation === 90 || videoRotation === 270;
+                    const transformParts: string[] = [];
+                    if (mirrorX) transformParts.push('scaleX(-1)');
+                    if (videoRotation !== 0) transformParts.push(`rotate(${videoRotation}deg)`);
+                    const videoTransform =
+                      transformParts.length > 0 ? transformParts.join(' ') : undefined;
+                    const sidewaysStyle: React.CSSProperties =
+                      isSideways && stageSize.w > 0 && stageSize.h > 0
+                        ? {
+                            width: `${stageSize.h}px`,
+                            height: `${stageSize.w}px`,
+                            maxWidth: 'none',
+                            maxHeight: 'none',
+                            transform: videoTransform,
+                          }
+                        : { transform: videoTransform };
+
+                    return (
+                      <video
+                        ref={videoPreviewRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        style={sidewaysStyle}
+                        className={`${
+                          isSideways
+                            ? 'object-contain shrink-0'
+                            : isFullscreenStage
+                            ? 'w-full h-full object-contain'
+                            : 'w-full h-full object-cover'
+                        } ${!isCameraActive ? 'hidden' : ''}`}
+                      />
+                    );
+                  })()}
 
                   {/* Precision AR Canvas Overlay (Matches /measure RealtimeCameraScanner) */}
                   {isCameraActive && (
@@ -2369,7 +2496,7 @@ ${trackStr}
                   <div className="space-y-1.5">
                     <p className="text-sm font-semibold text-white">
                       {receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                        ? `กำลังรอสัญญาณกล้องสด (ห้อง ${remoteRoomId})`
+                        ? 'กำลังรอรับภาพสดจากกล้องมือถือ'
                         : cameraError
                         ? 'ไม่สามารถเปิดกล้องได้'
                         : 'กล้องยังไม่ได้เปิดใช้งาน'}
@@ -2377,34 +2504,24 @@ ${trackStr}
                     <p className="text-xs text-zinc-400 leading-relaxed">
                       {receiverStatus === 'waiting' || receiverStatus === 'connecting'
                         ? receiverMsg ||
-                          'เปิดหน้าแพ็คของบนมือถือแล้วกด "ส่งกล้องขึ้น Mac" หรือสแกน QR เพื่อเริ่มส่งภาพสดทันที'
+                          'เปิดหน้าแพ็คของบนมือถือแล้วกด "แชร์กล้องขึ้น Mac" ภาพจะเชื่อมต่อทันทีโดยไม่ต้องสแกน QR'
                         : cameraError ||
-                          'เปิดกล้องในเครื่อง หรือกดรับสัญญาณกล้องสดจากมือถือเพื่อตรวจจับบาร์โค้ด AR'}
+                          'เปิดกล้องในเครื่อง หรือกดรอรับภาพสดจากมือถือเพื่อตรวจจับบาร์โค้ด AR'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setShowRemoteQrModal(true)}
-                          className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
-                        >
-                          <QrCode className="w-3.5 h-3.5" />
-                          <span>แสดง QR เปิดกล้องมือถือ</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            stopRemoteCameraSession();
-                            startCamera();
-                          }}
-                          className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>สลับกลับกล้องเครื่องนี้</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopRemoteCameraSession();
+                          startCamera();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>สลับกลับกล้องเครื่องนี้</span>
+                      </button>
                     ) : (
                       <>
                         <button
@@ -2417,11 +2534,11 @@ ${trackStr}
                         </button>
                         <button
                           type="button"
-                          onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM, false)}
+                          onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM)}
                           className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
                         >
                           <Radio className="w-3.5 h-3.5" />
-                          <span>รับสัญญาณกล้องสด (บน Mac)</span>
+                          <span>รอรับภาพสด (บน Mac)</span>
                         </button>
                       </>
                     )}
@@ -2429,37 +2546,124 @@ ${trackStr}
                 </div>
               )}
 
-              {/* Minimal Telemetry HUD Overlays (Non-Occluding Corners) */}
-              {isCameraActive && recordingState !== 'recorded' && (
+              {/* Minimal Telemetry HUD Overlays + Fullscreen Floating Controls */}
+              {(isCameraActive || isFullscreenStage) && (
                 <div className="absolute inset-0 pointer-events-none p-3.5 flex flex-col justify-between select-none">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white">
-                      <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-[11px] font-medium tracking-tight">
-                        AR Scanner · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
-                      </span>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      {isCameraActive && recordingState !== 'recorded' && (
+                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white">
+                          <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-[11px] font-medium tracking-tight">
+                            AR Scanner · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
+                          </span>
+                        </div>
+                      )}
+
+                      {isFullscreenStage && selectedOrder && (
+                        <div className="bg-zinc-950/80 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/15 text-white text-xs font-medium flex items-center gap-2 tabular-nums">
+                          <span className="font-mono font-semibold">{selectedOrder.order_no}</span>
+                          <span className="text-emerald-400 font-semibold">
+                            {verifiedPiecesCount}/{totalPiecesCount} ชิ้น
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    {recordingState === 'recording' && (
-                      <div className="bg-rose-600/95 px-2.5 py-1 rounded-lg text-white font-mono font-semibold text-xs flex items-center gap-1.5 tabular-nums">
-                        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                        <span>REC {formatTime(recordingDuration)}</span>
+                    <div className="flex items-center gap-1.5 pointer-events-auto">
+                      {recordingState === 'recording' && (
+                        <div className="bg-rose-600/95 px-2.5 py-1 rounded-lg text-white font-mono font-semibold text-xs flex items-center gap-1.5 tabular-nums">
+                          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                          <span>REC {formatTime(recordingDuration)}</span>
+                        </div>
+                      )}
+
+                      {isFullscreenStage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVideoRotation(
+                                (prev) => (((prev + 90) % 360) as VideoRotationDeg)
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-900/85 hover:bg-zinc-800 text-white border border-white/15 text-xs font-medium flex items-center gap-1 transition"
+                          >
+                            <RotateCw className="w-3.5 h-3.5" />
+                            <span>หมุน {videoRotation}°</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setMirrorX((v) => !v)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
+                              mirrorX
+                                ? 'bg-white text-zinc-900 border-white'
+                                : 'bg-zinc-900/85 hover:bg-zinc-800 text-white border-white/15'
+                            }`}
+                          >
+                            <FlipHorizontal className="w-3.5 h-3.5" />
+                            <span>สลับข้าง</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setIsFullscreenStage(false)}
+                            className="px-3 py-1.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs font-semibold flex items-center gap-1.5 transition"
+                          >
+                            <Minimize2 className="w-3.5 h-3.5" />
+                            <span>ย่อหน้าจอ</span>
+                          </button>
+                        </>
+                      )}
+
+                      {!isFullscreenStage && isCameraActive && recordingState !== 'recorded' && (
+                        <button
+                          type="button"
+                          onClick={() => setIsFullscreenStage(true)}
+                          aria-label="ขยายกล้องเต็มจอ"
+                          className="p-1.5 rounded-lg bg-zinc-950/75 hover:bg-zinc-900 text-white border border-white/15 transition"
+                          title="ขยายเต็มจอ"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isCameraActive && recordingState !== 'recorded' && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-zinc-200 text-[11px] font-mono truncate max-w-[65%]">
+                        {lastDetectedCode
+                          ? `ล่าสุด: ${lastDetectedCode}`
+                          : autoScanEnabled
+                          ? 'กำลังตรวจจับบาร์โค้ดในเฟรม...'
+                          : 'พักการตรวจจับ AR'}
                       </div>
-                    )}
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-zinc-200 text-[11px] font-mono truncate max-w-[70%]">
-                      {lastDetectedCode
-                        ? `ล่าสุด: ${lastDetectedCode}`
-                        : autoScanEnabled
-                        ? 'กำลังตรวจจับบาร์โค้ดในเฟรม...'
-                        : 'พักการตรวจจับ AR'}
+                      <div className="flex items-center gap-2 pointer-events-auto">
+                        {isFullscreenStage &&
+                          packingStep === 'STEP_3_SEAL_BOX' &&
+                          recordingState === 'recording' && (
+                            <button
+                              type="button"
+                              disabled={isSealing}
+                              onClick={() => {
+                                handleConfirmSealBox();
+                                setIsFullscreenStage(false);
+                              }}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                            >
+                              <CheckCheck className="w-3.5 h-3.5" />
+                              <span>ยืนยันปิดกล่อง</span>
+                            </button>
+                          )}
+                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-[10px] font-mono font-semibold text-emerald-400 shrink-0">
+                          {autoScanEnabled ? 'AUTO AR' : 'PAUSED'}
+                        </div>
+                      </div>
                     </div>
-                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-[10px] font-mono font-semibold text-emerald-400 shrink-0">
-                      {autoScanEnabled ? 'AUTO AR' : 'PAUSED'}
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3297,76 +3501,6 @@ ${trackStr}
                 </button>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Remote Mobile Camera QR Pairing Modal */}
-      {showRemoteQrModal && remoteRoomId && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md border border-zinc-200 overflow-hidden">
-            <div className="p-4 bg-zinc-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Smartphone className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <h3 className="font-semibold text-sm">เชื่อมต่อกล้องมือถือผ่านเว็บ</h3>
-                  <p className="text-[11px] text-zinc-400">
-                    สแกน QR เพื่อส่งภาพสดเข้าหน้าแพ็คของทันที
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="ปิดหน้าต่าง QR"
-                onClick={() => setShowRemoteQrModal(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 text-center space-y-4">
-              {(() => {
-                const origin =
-                  typeof window !== 'undefined'
-                    ? window.location.origin
-                    : 'https://crystal-inventory.vercel.app';
-                const camUrl = `${origin}/packing/camera?room=${encodeURIComponent(remoteRoomId)}`;
-                const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?format=svg&size=220x220&margin=0&data=${encodeURIComponent(
-                  camUrl
-                )}`;
-                return (
-                  <>
-                    <div className="inline-block p-3 bg-white border border-zinc-200 rounded-2xl">
-                      <img src={qrSrc} alt="QR Remote Camera" className="w-48 h-48 mx-auto" />
-                    </div>
-                    <div className="space-y-1 text-xs">
-                      <p className="font-semibold text-zinc-900">
-                        1. เปิดกล้องมือถือสแกน QR Code ด้านบน
-                      </p>
-                      <p className="text-zinc-500">
-                        2. กดปุ่ม &quot;เปิดกล้อง &amp; ส่งภาพเข้าคอม&quot; บนมือถือ
-                      </p>
-                    </div>
-                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium flex items-center justify-center gap-2">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
-                      <span>รอสัญญาณจากมือถือ (ห้อง {remoteRoomId})...</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(camUrl);
-                        showToast('คัดลอกลิงก์กล้องมือถือแล้ว');
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold text-xs flex items-center justify-center gap-1.5 transition"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>คัดลอกลิงก์ไปเปิดในมือถือ</span>
-                    </button>
-                  </>
-                );
-              })()}
-            </div>
           </div>
         </div>
       )}
