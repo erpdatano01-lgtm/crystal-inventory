@@ -75,10 +75,10 @@ export async function fetchSignalRoom(roomId: string): Promise<SignalRoomPayload
 }
 
 /**
- * Inject high-bitrate & start-bitrate hints into WebRTC video SDP so the stream
- * starts sharp immediately instead of ramping up from blocky 300kbps.
+ * Set standard RFC 4566 `b=AS:` video bandwidth in SDP without mutating codec `a=fmtp:` lines
+ * (mutating `a=fmtp:` on iOS Safari can break H.264/RTX negotiation and cause fallback to low bitrate).
  */
-function boostVideoSdpBitrate(sdp: string, maxKbps = 10000, startKbps = 4500): string {
+function boostVideoSdpBitrate(sdp: string, maxKbps = 8000): string {
   const lines = sdp.split('\r\n');
   const out: string[] = [];
   let inVideo = false;
@@ -102,15 +102,6 @@ function boostVideoSdpBitrate(sdp: string, maxKbps = 10000, startKbps = 4500): s
       out.push(`b=AS:${maxKbps}`);
       addedBandwidth = true;
       continue;
-    }
-    if (inVideo && line.startsWith('a=fmtp:')) {
-      const hasBitrate = line.includes('x-google-max-bitrate');
-      if (!hasBitrate) {
-        out.push(
-          `${line};x-google-min-bitrate=2000;x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`
-        );
-        continue;
-      }
     }
     out.push(line);
   }
@@ -201,8 +192,7 @@ export function startLiveVideoSender(
             if (!params.encodings || params.encodings.length === 0) {
               params.encodings = [{}];
             }
-            params.encodings[0].maxBitrate = 10_000_000;
-            params.encodings[0].maxFramerate = 60;
+            params.encodings[0].maxBitrate = 8_000_000;
             params.encodings[0].scaleResolutionDownBy = 1;
             params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);

@@ -519,54 +519,6 @@ function RemoteCameraContent() {
       setPitchAngleDeg(beta);
       setTiltAngleDeg(gamma);
       setSensorActive(true);
-
-      if (!autoRotateRef.current) return;
-      // When phone has Portrait Lock ON and user turns it sideways:
-      // |gamma| > 50 and |beta| < 40 means phone is physically horizontal!
-      const screenIsPortrait = window.innerHeight >= window.innerWidth;
-      if (screenIsPortrait) {
-        if (gamma > 50 && Math.abs(beta) < 40 && rotationRef.current !== 270) {
-          setRotationDeg(270);
-          if (statusRef.current !== 'idle') {
-            void startStreaming(
-              facingMode,
-              micEnabled,
-              orientationMode,
-              270,
-              mirrorX,
-              selectedDeviceId
-            );
-          }
-        } else if (gamma < -50 && Math.abs(beta) < 40 && rotationRef.current !== 90) {
-          setRotationDeg(90);
-          if (statusRef.current !== 'idle') {
-            void startStreaming(
-              facingMode,
-              micEnabled,
-              orientationMode,
-              90,
-              mirrorX,
-              selectedDeviceId
-            );
-          }
-        } else if (
-          Math.abs(gamma) < 30 &&
-          Math.abs(beta) > 45 &&
-          rotationRef.current !== 0
-        ) {
-          setRotationDeg(0);
-          if (statusRef.current !== 'idle') {
-            void startStreaming(
-              facingMode,
-              micEnabled,
-              orientationMode,
-              0,
-              mirrorX,
-              selectedDeviceId
-            );
-          }
-        }
-      }
     };
 
     window.addEventListener('orientationchange', syncScreenOrientation);
