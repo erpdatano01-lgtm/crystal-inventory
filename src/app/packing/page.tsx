@@ -672,13 +672,13 @@ export default function PackingPage() {
                   deviceId: { exact: targetDeviceId },
                   width: { ideal: idealW },
                   height: { ideal: idealH },
-                  frameRate: { ideal: 30 },
+                  frameRate: { ideal: 60 },
                 }
               : {
                   facingMode: { ideal: facing },
                   width: { ideal: idealW },
                   height: { ideal: idealH },
-                  frameRate: { ideal: 30 },
+                  frameRate: { ideal: 60 },
                 };
 
           let stream: MediaStream;
@@ -2441,265 +2441,435 @@ ${trackStr}
               </div>
             </div>
 
-            {/* Live AR Viewfinder Container (Seamless Embedded <-> Fullscreen Theater) */}
+            {/* Live AR Viewfinder Container (Seamless Embedded <-> Split Fullscreen Theater) */}
             <div
-              ref={stageContainerRef}
               className={
                 isFullscreenStage
-                  ? 'fixed inset-0 z-50 bg-zinc-950 flex items-center justify-center overflow-hidden'
+                  ? 'fixed inset-0 z-50 bg-zinc-950 flex flex-col lg:flex-row overflow-hidden'
                   : `relative bg-zinc-950 rounded-2xl overflow-hidden flex items-center justify-center transition-all ${
                       aspectRatio === '16-9' ? 'aspect-video w-full' : 'aspect-[9/16] max-w-sm mx-auto'
                     }`
               }
             >
-              {recordingState === 'recorded' && recordedVideoUrl ? (
-                <video
-                  src={recordedVideoUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="w-full h-full object-contain bg-black"
-                />
-              ) : (
-                <>
-                  {(() => {
-                    const isSideways = videoRotation === 90 || videoRotation === 270;
-                    const transformParts: string[] = [];
-                    if (mirrorX) transformParts.push('scaleX(-1)');
-                    if (videoRotation !== 0) transformParts.push(`rotate(${videoRotation}deg)`);
-                    const videoTransform =
-                      transformParts.length > 0 ? transformParts.join(' ') : undefined;
-                    const sidewaysStyle: React.CSSProperties =
-                      isSideways && stageSize.w > 0 && stageSize.h > 0
-                        ? {
-                            width: `${stageSize.h}px`,
-                            height: `${stageSize.w}px`,
-                            maxWidth: 'none',
-                            maxHeight: 'none',
-                            transform: videoTransform,
-                          }
-                        : { transform: videoTransform };
+              {/* Camera Stage Pane (Never obscured by checklist) */}
+              <div
+                ref={stageContainerRef}
+                className={
+                  isFullscreenStage
+                    ? 'relative flex-1 min-w-0 min-h-0 bg-black flex items-center justify-center overflow-hidden'
+                    : 'relative w-full h-full flex items-center justify-center overflow-hidden'
+                }
+              >
+                {recordingState === 'recorded' && recordedVideoUrl ? (
+                  <video
+                    src={recordedVideoUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="w-full h-full object-contain bg-black"
+                  />
+                ) : (
+                  <>
+                    {(() => {
+                      const isSideways = videoRotation === 90 || videoRotation === 270;
+                      const transformParts: string[] = [];
+                      if (mirrorX) transformParts.push('scaleX(-1)');
+                      if (videoRotation !== 0) transformParts.push(`rotate(${videoRotation}deg)`);
+                      const videoTransform =
+                        transformParts.length > 0 ? transformParts.join(' ') : undefined;
+                      const sidewaysStyle: React.CSSProperties =
+                        isSideways && stageSize.w > 0 && stageSize.h > 0
+                          ? {
+                              width: `${stageSize.h}px`,
+                              height: `${stageSize.w}px`,
+                              maxWidth: 'none',
+                              maxHeight: 'none',
+                              transform: videoTransform,
+                            }
+                          : { transform: videoTransform };
 
-                    return (
-                      <video
-                        ref={videoPreviewRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        style={sidewaysStyle}
-                        className={`${
-                          isSideways
-                            ? 'object-contain shrink-0'
-                            : isFullscreenStage
-                            ? 'w-full h-full object-contain'
-                            : 'w-full h-full object-cover'
-                        } ${!isCameraActive ? 'hidden' : ''}`}
+                      return (
+                        <video
+                          ref={videoPreviewRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          style={sidewaysStyle}
+                          className={`${
+                            isSideways
+                              ? 'object-contain shrink-0'
+                              : isFullscreenStage
+                              ? 'w-full h-full object-contain'
+                              : 'w-full h-full object-cover'
+                          } ${!isCameraActive ? 'hidden' : ''}`}
+                        />
+                      );
+                    })()}
+
+                    {/* Precision AR Canvas Overlay (Matches /measure RealtimeCameraScanner) */}
+                    {isCameraActive && (
+                      <canvas
+                        ref={arOverlayCanvasRef}
+                        className="absolute inset-0 w-full h-full pointer-events-none"
                       />
-                    );
-                  })()}
-
-                  {/* Precision AR Canvas Overlay (Matches /measure RealtimeCameraScanner) */}
-                  {isCameraActive && (
-                    <canvas
-                      ref={arOverlayCanvasRef}
-                      className="absolute inset-0 w-full h-full pointer-events-none"
-                    />
-                  )}
-                </>
-              )}
-
-              {/* Camera Waiting / Error / Off State */}
-              {!isCameraActive && recordingState !== 'recorded' && (
-                <div className="text-center p-6 space-y-4 max-w-md">
-                  <div className="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 mx-auto flex items-center justify-center text-zinc-300">
-                    {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
-                      <Radio className="w-7 h-7 text-emerald-400 animate-pulse" />
-                    ) : cameraError ? (
-                      <AlertCircle className="w-7 h-7 text-rose-400" />
-                    ) : (
-                      <Camera className="w-7 h-7" />
                     )}
-                  </div>
-                  <div className="space-y-1.5">
-                    <p className="text-sm font-semibold text-white">
-                      {receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                        ? 'กำลังรอรับภาพสดจากกล้องมือถือ'
-                        : cameraError
-                        ? 'ไม่สามารถเปิดกล้องได้'
-                        : 'กล้องยังไม่ได้เปิดใช้งาน'}
-                    </p>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      {receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                        ? receiverMsg ||
-                          'เปิดหน้าแพ็คของบนมือถือแล้วกด "แชร์กล้องขึ้น Mac" ภาพจะเชื่อมต่อทันทีโดยไม่ต้องสแกน QR'
-                        : cameraError ||
-                          'เปิดกล้องในเครื่อง หรือกดรอรับภาพสดจากมือถือเพื่อตรวจจับบาร์โค้ด AR'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopRemoteCameraSession();
-                          startCamera();
-                        }}
-                        className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>สลับกลับกล้องเครื่องนี้</span>
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => startCamera()}
-                          className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>{cameraError ? 'ลองเปิดกล้องใหม่' : 'เปิดกล้องสตูดิโอ'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM)}
-                          className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
-                        >
-                          <Radio className="w-3.5 h-3.5" />
-                          <span>รอรับภาพสด (บน Mac)</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
+                  </>
+                )}
 
-              {/* Minimal Telemetry HUD Overlays + Fullscreen Floating Controls */}
-              {(isCameraActive || isFullscreenStage) && (
-                <div className="absolute inset-0 pointer-events-none p-3.5 flex flex-col justify-between select-none">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      {isCameraActive && recordingState !== 'recorded' && (
-                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white tabular-nums">
-                          <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-[11px] font-medium tracking-tight">
-                            AR · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
-                          </span>
-                          <span className="text-[11px] font-mono font-semibold text-emerald-400">
-                            {liveFps} FPS
-                          </span>
-                          {videoResolution && (
-                            <span className="hidden sm:inline text-[10px] font-mono text-zinc-400">
-                              {videoResolution}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {isFullscreenStage && selectedOrder && (
-                        <div className="bg-zinc-950/80 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/15 text-white text-xs font-medium flex items-center gap-2 tabular-nums">
-                          <span className="font-mono font-semibold">{selectedOrder.order_no}</span>
-                          <span className="text-emerald-400 font-semibold">
-                            {verifiedPiecesCount}/{totalPiecesCount} ชิ้น
-                          </span>
-                        </div>
+                {/* Camera Waiting / Error / Off State */}
+                {!isCameraActive && recordingState !== 'recorded' && (
+                  <div className="text-center p-6 space-y-4 max-w-md">
+                    <div className="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 mx-auto flex items-center justify-center text-zinc-300">
+                      {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
+                        <Radio className="w-7 h-7 text-emerald-400 animate-pulse" />
+                      ) : cameraError ? (
+                        <AlertCircle className="w-7 h-7 text-rose-400" />
+                      ) : (
+                        <Camera className="w-7 h-7" />
                       )}
                     </div>
-
-                    <div className="flex items-center gap-1.5 pointer-events-auto">
-                      {recordingState === 'recording' && (
-                        <div className="bg-rose-600/95 px-2.5 py-1 rounded-lg text-white font-mono font-semibold text-xs flex items-center gap-1.5 tabular-nums">
-                          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                          <span>REC {formatTime(recordingDuration)}</span>
-                        </div>
-                      )}
-
-                      {isFullscreenStage && (
+                    <div className="space-y-1.5">
+                      <p className="text-sm font-semibold text-white">
+                        {receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                          ? 'กำลังรอรับภาพสดจากกล้องมือถือ'
+                          : cameraError
+                          ? 'ไม่สามารถเปิดกล้องได้'
+                          : 'กล้องยังไม่ได้เปิดใช้งาน'}
+                      </p>
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        {receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                          ? receiverMsg ||
+                            'เปิดหน้าแพ็คของบนมือถือแล้วกด "ส่งวีดีโอสดขึ้น Mac" ภาพจะเชื่อมต่อทันที'
+                          : cameraError ||
+                            'เปิดกล้องในเครื่อง หรือกดรอรับภาพสดจากมือถือเพื่อตรวจจับบาร์โค้ด AR'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
+                        <>
+                          {!isFullscreenStage && (
+                            <button
+                              type="button"
+                              onClick={() => setIsFullscreenStage(true)}
+                              className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span>ขยายเต็มจอ</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              stopRemoteCameraSession();
+                              startCamera();
+                            }}
+                            className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>สลับกลับกล้องเครื่องนี้</span>
+                          </button>
+                        </>
+                      ) : (
                         <>
                           <button
                             type="button"
-                            onClick={() =>
-                              setVideoRotation(
-                                (prev) => (((prev + 90) % 360) as VideoRotationDeg)
-                              )
-                            }
-                            className="px-2.5 py-1.5 rounded-lg bg-zinc-900/85 hover:bg-zinc-800 text-white border border-white/15 text-xs font-medium flex items-center gap-1 transition"
+                            onClick={() => startCamera()}
+                            className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
                           >
-                            <RotateCw className="w-3.5 h-3.5" />
-                            <span>หมุน {videoRotation}°</span>
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>{cameraError ? 'ลองเปิดกล้องใหม่' : 'เปิดกล้องสตูดิโอ'}</span>
                           </button>
-
                           <button
                             type="button"
-                            onClick={() => setMirrorX((v) => !v)}
-                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
-                              mirrorX
-                                ? 'bg-white text-zinc-900 border-white'
-                                : 'bg-zinc-900/85 hover:bg-zinc-800 text-white border-white/15'
-                            }`}
+                            onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM)}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
                           >
-                            <FlipHorizontal className="w-3.5 h-3.5" />
-                            <span>สลับข้าง</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setIsFullscreenStage(false)}
-                            className="px-3 py-1.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs font-semibold flex items-center gap-1.5 transition"
-                          >
-                            <Minimize2 className="w-3.5 h-3.5" />
-                            <span>ย่อหน้าจอ</span>
+                            <Radio className="w-3.5 h-3.5" />
+                            <span>รอรับภาพสด (บน Mac)</span>
                           </button>
                         </>
                       )}
-
-                      {!isFullscreenStage && isCameraActive && recordingState !== 'recorded' && (
-                        <button
-                          type="button"
-                          onClick={() => setIsFullscreenStage(true)}
-                          aria-label="ขยายกล้องเต็มจอ"
-                          className="p-1.5 rounded-lg bg-zinc-950/75 hover:bg-zinc-900 text-white border border-white/15 transition"
-                          title="ขยายเต็มจอ"
-                        >
-                          <Maximize2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
                     </div>
                   </div>
+                )}
 
-                  {isCameraActive && recordingState !== 'recorded' && (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-zinc-200 text-[11px] font-mono truncate max-w-[65%]">
-                        {lastDetectedCode
-                          ? `ล่าสุด: ${lastDetectedCode}`
-                          : autoScanEnabled
-                          ? 'กำลังตรวจจับบาร์โค้ดในเฟรม...'
-                          : 'พักการตรวจจับ AR'}
+                {/* Minimal Telemetry HUD Overlays + Fullscreen Floating Controls */}
+                {(isCameraActive || isFullscreenStage) && (
+                  <div className="absolute inset-0 pointer-events-none p-3.5 flex flex-col justify-between select-none">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        {isCameraActive && recordingState !== 'recorded' && (
+                          <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white tabular-nums">
+                            <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="text-[11px] font-medium tracking-tight">
+                              AR · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
+                            </span>
+                            <span className="text-[11px] font-mono font-semibold text-emerald-400">
+                              {liveFps} FPS
+                            </span>
+                            {videoResolution && (
+                              <span className="hidden sm:inline text-[10px] font-mono text-zinc-400">
+                                {videoResolution}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2 pointer-events-auto">
-                        {isFullscreenStage &&
-                          packingStep === 'STEP_3_SEAL_BOX' &&
-                          recordingState === 'recording' && (
+                      <div className="flex items-center gap-1.5 pointer-events-auto">
+                        {recordingState === 'recording' && (
+                          <div className="bg-rose-600/95 px-2.5 py-1 rounded-lg text-white font-mono font-semibold text-xs flex items-center gap-1.5 tabular-nums">
+                            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                            <span>REC {formatTime(recordingDuration)}</span>
+                          </div>
+                        )}
+
+                        {isFullscreenStage && (
+                          <>
                             <button
                               type="button"
-                              disabled={isSealing}
-                              onClick={() => {
-                                handleConfirmSealBox();
-                                setIsFullscreenStage(false);
-                              }}
-                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                              onClick={() =>
+                                setVideoRotation(
+                                  (prev) => (((prev + 90) % 360) as VideoRotationDeg)
+                                )
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-zinc-900/85 hover:bg-zinc-800 text-white border border-white/15 text-xs font-medium flex items-center gap-1 transition"
                             >
-                              <CheckCheck className="w-3.5 h-3.5" />
-                              <span>ยืนยันปิดกล่อง</span>
+                              <RotateCw className="w-3.5 h-3.5" />
+                              <span>หมุน {videoRotation}°</span>
                             </button>
-                          )}
+
+                            <button
+                              type="button"
+                              onClick={() => setMirrorX((v) => !v)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
+                                mirrorX
+                                  ? 'bg-white text-zinc-900 border-white'
+                                  : 'bg-zinc-900/85 hover:bg-zinc-800 text-white border-white/15'
+                              }`}
+                            >
+                              <FlipHorizontal className="w-3.5 h-3.5" />
+                              <span>สลับข้าง</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setIsFullscreenStage(false)}
+                              className="px-3 py-1.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs font-semibold flex items-center gap-1.5 transition"
+                            >
+                              <Minimize2 className="w-3.5 h-3.5" />
+                              <span>ย่อหน้าจอ</span>
+                            </button>
+                          </>
+                        )}
+
+                        {!isFullscreenStage && recordingState !== 'recorded' && (
+                          <button
+                            type="button"
+                            onClick={() => setIsFullscreenStage(true)}
+                            aria-label="ขยายกล้องเต็มจอ"
+                            className="p-1.5 rounded-lg bg-zinc-950/75 hover:bg-zinc-900 text-white border border-white/15 transition"
+                            title="ขยายเต็มจอ"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isCameraActive && recordingState !== 'recorded' && (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-zinc-200 text-[11px] font-mono truncate max-w-[70%]">
+                          {lastDetectedCode
+                            ? `ล่าสุด: ${lastDetectedCode}`
+                            : autoScanEnabled
+                            ? 'กำลังตรวจจับบาร์โค้ดในเฟรม...'
+                            : 'พักการตรวจจับ AR'}
+                        </div>
+
                         <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-[10px] font-mono font-semibold text-emerald-400 shrink-0">
                           {autoScanEnabled ? 'AUTO AR' : 'PAUSED'}
                         </div>
                       </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Fullscreen Non-Blocking Side/Bottom Dock: รายการสินค้าในกล่องนี้ */}
+              {isFullscreenStage && (
+                <aside className="w-full lg:w-88 xl:w-96 shrink-0 bg-zinc-900 border-t lg:border-t-0 lg:border-l border-zinc-800 text-white flex flex-col max-h-[38vh] lg:max-h-full">
+                  <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <Package className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>รายการสินค้าในกล่องนี้</span>
+                      </h3>
+                      <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                        {selectedOrder
+                          ? `${selectedOrder.order_no} · ${selectedOrder.customer_name}`
+                          : selectedSku
+                          ? `แพ็กด่วน ${selectedSku}`
+                          : 'รอสแกนใบปะหน้า หรือเลือกบิล'}
+                      </p>
+                    </div>
+                    {(selectedOrder || selectedSku) && (
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${
+                          isAllItemsVerified
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        }`}
+                      >
+                        {verifiedPiecesCount}/{totalPiecesCount} ชิ้น
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Quick USB / Manual Scan Bar inside Fullscreen */}
+                  <form
+                    onSubmit={handleManualScanSubmit}
+                    className="px-3.5 py-2.5 border-b border-zinc-800/80 flex items-center gap-1.5 shrink-0"
+                  >
+                    <input
+                      type="text"
+                      value={manualScanCode}
+                      onChange={(e) => setManualScanCode(e.target.value)}
+                      placeholder={
+                        packingStep === 'STEP_1_SCAN_ORDER'
+                          ? 'ยิงบาร์โค้ดบิล INV-...'
+                          : 'ยิงบาร์โค้ดหิน / ของแถม...'
+                      }
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-zinc-950 border border-zinc-700 rounded-lg text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1.5 rounded-lg bg-white text-zinc-900 font-semibold text-xs shrink-0 hover:bg-zinc-200 transition"
+                    >
+                      ตกลง
+                    </button>
+                  </form>
+
+                  {/* Scrollable Checklist or Order Picker */}
+                  <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                    {selectedOrder ? (
+                      selectedOrder.items.map((item, idx) => {
+                        const neededQty = Math.max(1, item.qty || 1);
+                        const checkedQty = checkedLineCounts[idx] || 0;
+                        const isComplete = checkedQty >= neededQty;
+                        const verifiedAtSec = lineVerifiedTimestamps[idx];
+                        const matchedProd =
+                          productBySkuOrId.get(item.product_id) ||
+                          productBySkuOrId.get(item.sku.toLowerCase());
+                        const thumbUrl = item.r2_thumbnail_url || matchedProd?.r2_thumbnail_url;
+
+                        return (
+                          <button
+                            key={`fs_${item.product_id || item.sku}_${idx}`}
+                            type="button"
+                            onClick={() => handleManualToggleLine(idx)}
+                            className={`w-full p-2 rounded-xl border text-left transition flex items-center justify-between gap-2.5 ${
+                              isComplete
+                                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-100'
+                                : checkedQty > 0
+                                ? 'bg-amber-500/15 border-amber-500/50 text-amber-100'
+                                : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-600 text-zinc-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-9 h-9 rounded-lg bg-zinc-800 border border-zinc-700 overflow-hidden shrink-0 flex items-center justify-center relative">
+                                {thumbUrl ? (
+                                  <img
+                                    src={thumbUrl}
+                                    alt={item.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Gem className="w-4 h-4 text-zinc-500" />
+                                )}
+                                {isComplete && (
+                                  <span className="absolute inset-0 bg-emerald-600/75 flex items-center justify-center">
+                                    <Check className="w-4 h-4 text-white stroke-[3]" />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">{item.name}</p>
+                                <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-400">
+                                  <span className="truncate">{item.sku}</span>
+                                  {checkedQty > 0 && verifiedAtSec !== undefined && (
+                                    <span className="text-emerald-400 tabular-nums">
+                                      {formatTime(verifiedAtSec)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                                isComplete ? 'text-emerald-400' : 'text-amber-300'
+                              }`}
+                            >
+                              {neededQty > 1
+                                ? `${checkedQty}/${neededQty}`
+                                : isComplete
+                                ? 'ครบ'
+                                : 'รอ'}
+                            </span>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      packableOrders.slice(0, 12).map((ord) => {
+                        const totalQty = ord.items.reduce((s, i) => s + Math.max(1, i.qty || 1), 0);
+                        return (
+                          <button
+                            key={`fs_ord_${ord.id}`}
+                            type="button"
+                            onClick={() => openOrderBoxAndStartRecording(ord)}
+                            className="w-full p-2.5 rounded-xl bg-zinc-950/70 border border-zinc-800 hover:border-emerald-400 text-left transition flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-mono font-semibold text-white truncate">
+                                {ord.order_no}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {ord.customer_name}
+                              </p>
+                            </div>
+                            <span className="text-[11px] font-medium text-emerald-400 tabular-nums shrink-0">
+                              {totalQty} ชิ้น
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Fullscreen Seal Box Action Footer */}
+                  {selectedOrder && (
+                    <div className="p-3 border-t border-zinc-800 shrink-0">
+                      {packingStep === 'STEP_3_SEAL_BOX' && recordingState === 'recording' ? (
+                        <button
+                          type="button"
+                          disabled={isSealing}
+                          onClick={() => {
+                            handleConfirmSealBox();
+                            setIsFullscreenStage(false);
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                        >
+                          <CheckCheck className="w-4 h-4" />
+                          <span>ยืนยันปิดกล่อง &amp; อัปโหลดคลิป</span>
+                        </button>
+                      ) : (
+                        <div className="text-[11px] text-zinc-400 text-center tabular-nums">
+                          เหลืออีก {Math.max(0, totalPiecesCount - verifiedPiecesCount)} ชิ้นเพื่อปลดล็อคปิดกล่อง
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                </aside>
               )}
             </div>
 
