@@ -5,6 +5,7 @@ import Navbar from '@/components/Navbar';
 import ManualCaliperCanvas, { computeLineMm } from '@/components/measure/ManualCaliperCanvas';
 import ArucoPrintSheetModal from '@/components/measure/ArucoPrintSheetModal';
 import CameraCaptureModal from '@/components/measure/CameraCaptureModal';
+import { downloadArucoPngClient } from '@/lib/arucoMarker';
 import {
   ArucoDictionary,
   CvHealthStatus,
@@ -1087,15 +1088,15 @@ export default function StoneMeasurePage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <a
-                    href={`/api/measure/marker?marker_id=0&dictionary=${printModalDict}&size_mm=${markerSizeMm}&download=1`}
-                    download
+                  <button
+                    type="button"
+                    onClick={() => downloadArucoPngClient(printModalDict, 0, markerSizeMm, 300)}
                     className="w-10 h-10 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 flex items-center justify-center text-zinc-700 transition"
                     title="ดาวน์โหลด PNG 300 DPI"
                     aria-label="ดาวน์โหลด PNG 300 DPI"
                   >
                     <Download className="w-4 h-4" />
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowPrintModal(true)}

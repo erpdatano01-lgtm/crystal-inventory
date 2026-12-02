@@ -1,13 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { X, Printer, Download, Ruler, CheckCircle2 } from 'lucide-react';
+import {
+  PrintableArucoDict,
+  getArucoMatrix,
+  buildArucoSvgString,
+  downloadArucoPngClient,
+} from '@/lib/arucoMarker';
 
 interface ArucoPrintSheetModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultSizeMm: number;
-  defaultDictionary: 'DICT_4X4_50' | 'DICT_5X5_50';
+  defaultDictionary: PrintableArucoDict;
 }
 
 export default function ArucoPrintSheetModal({
@@ -17,25 +23,27 @@ export default function ArucoPrintSheetModal({
   defaultDictionary,
 }: ArucoPrintSheetModalProps) {
   const [sizeMm, setSizeMm] = useState<number>(defaultSizeMm || 30);
-  const [dictionary, setDictionary] = useState<'DICT_4X4_50' | 'DICT_5X5_50'>(
+  const [dictionary, setDictionary] = useState<PrintableArucoDict>(
     defaultDictionary === 'DICT_5X5_50' ? 'DICT_5X5_50' : 'DICT_4X4_50'
   );
   const [markerId, setMarkerId] = useState<number>(0);
 
+  const matrix = useMemo(() => getArucoMatrix(dictionary, markerId), [dictionary, markerId]);
+  const cells = matrix.length;
+  const quietCells = 1.25;
+  const vbSize = cells + quietCells * 2;
+
   if (!isOpen) return null;
 
-  const previewUrl = `/api/measure/marker?marker_id=${markerId}&dictionary=${dictionary}&size_mm=${sizeMm}`;
-  const downloadUrl = `${previewUrl}&download=1`;
+  const handleDownloadPng = () => {
+    downloadArucoPngClient(dictionary, markerId, sizeMm, 300);
+  };
 
   const handlePrintA4 = () => {
     const win = window.open('', '_blank', 'width=840,height=1020');
     if (!win) return;
 
-    // Exact CSS millimeter dimensions: marker PNG has 22% border on each side
-    // so black square = sizeMm, total image = sizeMm * 1.44
-    const totalBoxMm = Number((sizeMm * 1.44).toFixed(2));
-    const origin = window.location.origin;
-    const imgFullUrl = `${origin}${previewUrl}`;
+    const svgMarkup = buildArucoSvgString(dictionary, markerId, sizeMm);
 
     win.document.write(`<!DOCTYPE html>
 <html lang="th">
@@ -55,7 +63,7 @@ export default function ArucoPrintSheetModal({
     h1 { font-size: 16pt; margin: 0 0 4mm 0; }
     p { font-size: 10pt; color: #52525b; margin: 0 0 6mm 0; line-height: 1.5; }
     .warning {
-      border: 1px solid #d4d4d8;
+      border: 0.35mm solid #d4d4d8;
       background: #fafafa;
       padding: 4mm 5mm;
       border-radius: 3mm;
@@ -71,16 +79,13 @@ export default function ArucoPrintSheetModal({
     }
     .marker-card {
       border: 0.4mm dashed #a1a1aa;
-      padding: 3mm;
+      padding: 2mm;
       display: inline-flex;
       flex-direction: column;
       align-items: center;
       background: #fff;
     }
-    .marker-card img {
-      width: ${totalBoxMm}mm;
-      height: ${totalBoxMm}mm;
-      image-rendering: pixelated;
+    .marker-card svg {
       display: block;
     }
     .marker-meta {
@@ -143,11 +148,11 @@ export default function ArucoPrintSheetModal({
 
   <div class="grid">
     <div class="marker-card">
-      <img src="${imgFullUrl}" alt="ArUco ${dictionary} ID ${markerId}" />
+      ${svgMarkup}
       <div class="marker-meta">${dictionary} • ID ${markerId} • สี่เหลี่ยมดำ ${sizeMm} × ${sizeMm} mm</div>
     </div>
     <div class="marker-card">
-      <img src="${imgFullUrl}" alt="ArUco ${dictionary} ID ${markerId} copy" />
+      ${svgMarkup}
       <div class="marker-meta">สำรอง • สี่เหลี่ยมดำ ${sizeMm} × ${sizeMm} mm</div>
     </div>
   </div>
@@ -223,11 +228,11 @@ export default function ArucoPrintSheetModal({
               </label>
               <select
                 value={dictionary}
-                onChange={(e) => setDictionary(e.target.value as 'DICT_4X4_50' | 'DICT_5X5_50')}
+                onChange={(e) => setDictionary(e.target.value as PrintableArucoDict)}
                 className="w-full h-10 px-2.5 rounded-lg border border-zinc-300 bg-white text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-purple-600/25 focus:border-purple-600"
               >
-                <option value="DICT_4X4_50">DICT_4X4_50 (แนะนำ)</option>
-                <option value="DICT_5X5_50">DICT_5X5_50</option>
+                <option value="DICT_4X4_50">4x4_50 (แนะนำ)</option>
+                <option value="DICT_5X5_50">5x5_50</option>
               </select>
             </div>
 
@@ -267,16 +272,36 @@ export default function ArucoPrintSheetModal({
             ))}
           </div>
 
-          {/* Live Marker Preview */}
+          {/* Live Vector SVG ArUco Marker Preview (Instant, zero backend dependency) */}
           <div className="flex flex-col items-center justify-center bg-zinc-50 border border-zinc-200 rounded-xl p-5">
-            <img
-              src={previewUrl}
-              alt={`ArUco ${dictionary} ID ${markerId}`}
-              className="w-44 h-44 object-contain bg-white border border-zinc-200 rounded-lg p-1"
-              style={{ imageRendering: 'pixelated' }}
-            />
+            <div className="w-44 h-44 bg-white border border-zinc-200 rounded-lg p-1.5 flex items-center justify-center">
+              <svg
+                viewBox={`0 0 ${vbSize} ${vbSize}`}
+                className="w-full h-full block"
+                shapeRendering="crispEdges"
+                role="img"
+                aria-label={`ArUco ${dictionary} ID ${markerId}`}
+              >
+                <rect x={0} y={0} width={vbSize} height={vbSize} fill="#ffffff" />
+                <rect x={quietCells} y={quietCells} width={cells} height={cells} fill="#000000" />
+                {matrix.map((row, r) =>
+                  row.map((val, c) =>
+                    val === 1 ? (
+                      <rect
+                        key={`${r}-${c}`}
+                        x={quietCells + c - 0.01}
+                        y={quietCells + r - 0.01}
+                        width={1.02}
+                        height={1.02}
+                        fill="#ffffff"
+                      />
+                    ) : null
+                  )
+                )}
+              </svg>
+            </div>
             <p className="mt-2.5 text-xs text-zinc-600 font-mono tabular-nums">
-              {dictionary} · ID #{markerId} · {sizeMm} × {sizeMm} mm (300 DPI)
+              {dictionary} · ID #{markerId} · {sizeMm} × {sizeMm} mm (300 DPI / Vector)
             </p>
           </div>
 
@@ -289,14 +314,14 @@ export default function ArucoPrintSheetModal({
         </div>
 
         <div className="px-5 py-3.5 bg-zinc-50 border-t border-zinc-200 flex flex-wrap items-center justify-end gap-2">
-          <a
-            href={downloadUrl}
-            download
+          <button
+            type="button"
+            onClick={handleDownloadPng}
             className="inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 transition"
           >
             <Download className="w-4 h-4" />
             <span>ดาวน์โหลด PNG (300 DPI)</span>
-          </a>
+          </button>
           <button
             type="button"
             onClick={handlePrintA4}
