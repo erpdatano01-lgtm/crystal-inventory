@@ -5,7 +5,7 @@ import { getErrorMessage } from '@/lib/errorUtils';
 export const runtime = 'nodejs';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_IMAGE_MIME_TYPES = new Set([
+const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   'image/webp',
   'image/jpeg',
   'image/jpg',
@@ -13,6 +13,9 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/heic',
   'image/heif',
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
 ]);
 
 export async function POST(request: NextRequest) {
@@ -38,8 +41,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const contentType = (file.type || 'image/webp').toLowerCase();
-    if (!ALLOWED_IMAGE_MIME_TYPES.has(contentType)) {
+    const rawContentType = (file.type || 'image/webp').toLowerCase().trim();
+    const contentType = rawContentType.split(';')[0].trim() || 'image/webp';
+    if (!ALLOWED_UPLOAD_MIME_TYPES.has(contentType)) {
       return NextResponse.json(
         { error: `ไม่รองรับชนิดไฟล์ ${contentType}` },
         { status: 400 }

@@ -37,8 +37,10 @@ export async function POST(request: NextRequest) {
     const fileName = typeof body?.fileName === 'string' ? body.fileName.trim() : '';
     const folder = body?.folder ?? 'products';
     const sku = typeof body?.sku === 'string' ? body.sku.trim() : undefined;
-    const contentType =
+    const rawContentType =
       typeof body?.contentType === 'string' ? body.contentType.toLowerCase().trim() : 'image/webp';
+    // Strip codec parameters like "video/webm;codecs=vp9" -> "video/webm"
+    const contentType = rawContentType.split(';')[0].trim() || 'image/webp';
     const fileSize = body?.fileSize !== undefined ? Number(body.fileSize) : undefined;
 
     if (!fileName) {
@@ -70,7 +72,11 @@ export async function POST(request: NextRequest) {
       contentType
     );
 
-    return NextResponse.json(result);
+    return NextResponse.json({
+      ...result,
+      publicUrl: result.publicFileUrl,
+      contentType,
+    });
   } catch (error: unknown) {
     console.error('Presigned URL error:', error);
     return NextResponse.json(

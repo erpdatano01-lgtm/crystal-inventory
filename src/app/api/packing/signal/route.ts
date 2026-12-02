@@ -32,6 +32,26 @@ function keyFor(roomId: string, part: 'offer' | 'answer' | 'host-cand' | 'cam-ca
 }
 
 const memoryParts = new Map<string, any>();
+const writeLocks = new Map<string, Promise<void>>();
+
+async function withPartLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  const prev = writeLocks.get(lockKey) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  writeLocks.set(lockKey, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (writeLocks.get(lockKey) === chained) {
+      writeLocks.delete(lockKey);
+    }
+  }
+}
 
 async function readPart<T>(roomId: string, part: 'offer' | 'answer' | 'host-cand' | 'cam-cand'): Promise<T | null> {
   const k = keyFor(roomId, part);
@@ -147,8 +167,16 @@ export async function POST(request: NextRequest) {
       if (!candidate) {
         return jsonNoStore({ success: true });
       }
-      const existing = (await readPart<any[]>(roomId, part)) || [];
-      await writePart(roomId, part, [...existing, candidate]);
+      const lockKey = keyFor(roomId, part);
+      await withPartLock(lockKey, async () => {
+        const existing = (await readPart<any[]>(roomId, part)) || [];
+        const candStr = JSON.stringify(candidate);
+        const alreadyExists = existing.some((c) => JSON.stringify(c) === candStr);
+        if (!alreadyExists) {
+          const capped = existing.length >= 60 ? existing.slice(-59) : existing;
+          await writePart(roomId, part, [...capped, candidate]);
+        }
+      });
       return jsonNoStore({ success: true, roomId, part });
     }
 

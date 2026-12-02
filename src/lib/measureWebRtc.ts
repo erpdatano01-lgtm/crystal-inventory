@@ -7,6 +7,7 @@
  */
 
 export const DEFAULT_MEASURE_ROOM = 'MEASURE-LIVE';
+export const DEFAULT_PACKING_ROOM = 'PACKING-LIVE';
 
 export const MEASURE_RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -80,7 +81,8 @@ export async function fetchSignalRoom(roomId: string): Promise<SignalRoomPayload
 export function startLiveVideoSender(
   stream: MediaStream,
   roomId: string,
-  onStatus: (status: StreamLinkStatus, message?: string) => void
+  onStatus: (status: StreamLinkStatus, message?: string) => void,
+  options?: { includeAudio?: boolean }
 ): () => void {
   let stopped = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -110,7 +112,10 @@ export function startLiveVideoSender(
       onStatus('connecting', 'กำลังสร้างช่องส่งสัญญาณ...');
       pc = new RTCPeerConnection(MEASURE_RTC_CONFIG);
 
-      stream.getVideoTracks().forEach((track) => {
+      const tracks = options?.includeAudio
+        ? stream.getTracks()
+        : stream.getVideoTracks();
+      tracks.forEach((track) => {
         pc?.addTrack(track, stream);
       });
 

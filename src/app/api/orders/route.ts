@@ -260,23 +260,7 @@ export async function PATCH(request: NextRequest) {
 
     let updatedOrder: Order | null = null;
 
-    // 1. Try updating in orders table if it exists
-    try {
-      let query = supabaseAdmin.from('orders').update(updatePayload);
-      if (id) {
-        query = query.eq('id', id);
-      } else if (order_no) {
-        query = query.eq('order_no', order_no);
-      }
-      const { data: ordData } = await query.select().single();
-      if (ordData) {
-        updatedOrder = ordData as Order;
-      }
-    } catch {
-      // orders table might not have all columns or might not exist
-    }
-
-    // 2. Also update JSON inside stock_movements where reason = 'SOLD'
+    // 1. Update JSON inside stock_movements where reason = 'SOLD' and compute merged order
     const { data: movements } = await supabaseAdmin
       .from('stock_movements')
       .select('*, products(*)')
@@ -486,6 +470,37 @@ export async function PATCH(request: NextRequest) {
           },
         ]);
       }
+    }
+
+    // 3. Also sync full computed fields into orders table if it exists
+    try {
+      const tablePayload: Record<string, any> = updatedOrder
+        ? {
+            ...updatePayload,
+            items: updatedOrder.items,
+            subtotal: updatedOrder.subtotal,
+            total_cost: updatedOrder.total_cost,
+            discount: updatedOrder.discount,
+            shipping_fee: updatedOrder.shipping_fee,
+            total_amount: updatedOrder.total_amount,
+            profit: updatedOrder.profit,
+          }
+        : updatePayload;
+
+      if (Object.keys(tablePayload).length > 0) {
+        let query = supabaseAdmin.from('orders').update(tablePayload);
+        if (id) {
+          query = query.eq('id', id);
+        } else if (order_no) {
+          query = query.eq('order_no', order_no);
+        }
+        const { data: ordData, error: ordErr } = await query.select().single();
+        if (!ordErr && ordData && !updatedOrder) {
+          updatedOrder = ordData as Order;
+        }
+      }
+    } catch {
+      // orders table might not have all columns or might not exist
     }
 
     return NextResponse.json({

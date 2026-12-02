@@ -1,106 +1,122 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Navbar from '@/components/Navbar';
 import ShippingLabelModal from '@/components/ShippingLabelModal';
+import {
+  ExtraItemsCardPicker,
+  PackagingCardsPicker,
+} from '@/components/packing/PackingExtraCards';
 import {
   fetchProducts,
   isPackagingItem,
   isStoneFreebie,
   isNonStoneFreebie,
   isStandItem,
-  formatUnitCost,
 } from '@/lib/inventoryService';
-import { encodeCode128B } from '@/lib/barcodeGenerator';
+import {
+  BrowserBarcodeDetectorInstance,
+  DetectedBarcodeHit,
+  PackingScannerWindow,
+  TrackedBarcodeOverlay,
+  ZXingReaderInstance,
+  detectBarcodeFrame,
+  renderBarcodeArOverlay,
+} from '@/lib/barcodeArRenderer';
+import {
+  DEFAULT_PACKING_ROOM,
+  StreamLinkStatus,
+  startLiveVideoReceiver,
+  startLiveVideoSender,
+} from '@/lib/measureWebRtc';
 import { Product, Order, PackingLog, PackedItemLogEntry } from '@/types';
-
-interface BrowserBarcodeDetector {
-  detect(source: HTMLVideoElement): Promise<Array<{ rawValue?: string }>>;
-}
-
-interface ZXingDecoder {
-  BrowserMultiFormatReader: new () => {
-    decodeFromCanvas(canvas: HTMLCanvasElement): { getText(): string } | null;
-  };
-}
-
-interface PackingWindow extends Window {
-  webkitAudioContext?: typeof AudioContext;
-  BarcodeDetector?: new (options: { formats: string[] }) => BrowserBarcodeDetector;
-  ZXing?: ZXingDecoder;
-}
+import {
+  AlertCircle,
+  Barcode,
+  Box,
+  Camera,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  CloudOff,
+  Copy,
+  Download,
+  Gem,
+  Gift,
+  Layers,
+  Loader2,
+  Mic,
+  MicOff,
+  Package,
+  Play,
+  QrCode,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  ScanLine,
+  Search,
+  Share2,
+  ShieldCheck,
+  Sliders,
+  Smartphone,
+  StickyNote,
+  Trash2,
+  Truck,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 
 interface PackagingDeductItem {
   productId: string;
   newQty: number;
 }
-import {
-  Video,
-  Camera,
-  Play,
-  Square,
-  Pause,
-  RotateCcw,
-  UploadCloud,
-  CheckCircle2,
-  Sparkles,
-  ShoppingBag,
-  Package,
-  Layers,
-  Copy,
-  Download,
-  Trash2,
-  ExternalLink,
-  Clock,
-  ShieldCheck,
-  AlertCircle,
-  Truck,
-  Eye,
-  Check,
-  RefreshCw,
-  Sliders,
-  Share2,
-  X,
-  Volume2,
-  VolumeX,
-  Barcode,
-  Zap,
-  Printer,
-  Search,
-  CheckCheck,
-  Scan,
-  Box,
-  ArrowRight,
-  Sparkle,
-  Construction,
-  QrCode,
-  Smartphone,
-  Gift,
-  Gem,
-  Plus,
-  Minus,
-} from 'lucide-react';
 
 const LS_PACKING_RECORDS = 'crystal_packing_records_v1';
 const LS_ORDERS = 'crystal_orders_v2';
 const LS_CAMERA_DEVICE_ID = 'crystal_packing_camera_id';
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
 
-// Step flow definition
+// 650 kbps keeps barcodes & crystals crisp at 720p while keeping 1-min clips ~4.8 MB
+// (~2,000 clips fit inside Cloudflare R2's 10 GB free tier!)
+const PACKING_VIDEO_BITRATE = 650_000;
+const PACKING_AUDIO_BITRATE = 64_000;
+
 type PackingStep = 'STEP_1_SCAN_ORDER' | 'STEP_2_SCAN_ITEMS' | 'STEP_3_SEAL_BOX';
 
+function formatTime(secs: number): string {
+  const safe = Math.max(0, Math.floor(secs || 0));
+  const m = Math.floor(safe / 60)
+    .toString()
+    .padStart(2, '0');
+  const s = (safe % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function extractCodePayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.includes('order_no=')) {
+    try {
+      const u = new URL(trimmed);
+      const param = u.searchParams.get('order_no');
+      if (param) return param.trim();
+    } catch {
+      const match = trimmed.match(/order_no=([^&]+)/i);
+      if (match && match[1]) return decodeURIComponent(match[1]).trim();
+    }
+  }
+  return trimmed;
+}
+
 export default function PackingPage() {
-  // Products & Orders state
+  // Core Data
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Workflow State Machine
+  // Workflow State
   const [packingStep, setPackingStep] = useState<PackingStep>('STEP_1_SCAN_ORDER');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [selectedSku, setSelectedSku] = useState<string>('');
@@ -108,17 +124,23 @@ export default function PackingPage() {
   const [shippingCostInput, setShippingCostInput] = useState<string>('');
   const [customerIg, setCustomerIg] = useState<string>('');
   const [packingNotes, setPackingNotes] = useState<string>('');
+  const [trackingError, setTrackingError] = useState<string | null>(null);
+  const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
 
-  // Item verification checklist (maps SKU / item id to checked boolean & video timestamp second)
-  const [checkedItemSkus, setCheckedItemSkus] = useState<Record<string, boolean>>({});
-  const [itemVerifiedTimestamps, setItemVerifiedTimestamps] = useState<Record<string, number>>({});
+  // Line-index + quantity-aware verification checklist
+  const [checkedLineCounts, setCheckedLineCounts] = useState<Record<number, number>>({});
+  const [lineVerifiedTimestamps, setLineVerifiedTimestamps] = useState<Record<number, number>>({});
 
-  // Manual / USB Laser Scanner input
+  // Manual / USB Barcode Input
   const [manualScanCode, setManualScanCode] = useState<string>('');
+  const [scanFeedback, setScanFeedback] = useState<{
+    tone: 'success' | 'warning' | 'error' | 'info';
+    text: string;
+  } | null>(null);
   const [labelModalOrder, setLabelModalOrder] = useState<Order | null>(null);
   const [isSavingTracking, setIsSavingTracking] = useState<boolean>(false);
 
-  // Camera & Detection state
+  // Camera & AR Detection State
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment');
   const [isMicEnabled, setIsMicEnabled] = useState(false);
@@ -126,64 +148,82 @@ export default function PackingPage() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('auto');
+  const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(true);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [lastDetectedCode, setLastDetectedCode] = useState<string | null>(null);
+  const [activeScanEngine, setActiveScanEngine] = useState<'native' | 'zxing' | 'loading'>('loading');
 
-  // Remote WebRTC Mobile Camera state
+  // Live WebRTC Camera Sync (matches /measure 1-tap Receiver & Sender)
   const [showRemoteQrModal, setShowRemoteQrModal] = useState(false);
-  const [remoteRoomId, setRemoteRoomId] = useState<string>('');
-  const [remoteCameraStatus, setRemoteCameraStatus] = useState<'idle' | 'waiting' | 'connected'>('idle');
+  const [remoteRoomId, setRemoteRoomId] = useState<string>(DEFAULT_PACKING_ROOM);
+  const [receiverStatus, setReceiverStatus] = useState<StreamLinkStatus>('idle');
+  const [receiverMsg, setReceiverMsg] = useState<string>('');
+  const [senderStatus, setSenderStatus] = useState<StreamLinkStatus>('idle');
+  const [senderMsg, setSenderMsg] = useState<string>('');
   const [isRemoteCameraActive, setIsRemoteCameraActive] = useState(false);
 
-  // Real-time Barcode Detection HUD
-  const [lastDetectedCode, setLastDetectedCode] = useState<string | null>(null);
-  const [detectionLaserActive, setDetectionLaserActive] = useState<boolean>(true);
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [showCommandSheetModal, setShowCommandSheetModal] = useState<boolean>(false);
-
-  // Recorder state
-  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused' | 'recorded'>('idle');
+  // Recorder & Upload State
+  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'recorded'>('idle');
   const [recordingDuration, setRecordingDuration] = useState(0);
-  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
+  const [recordedFileSizeMb, setRecordedFileSizeMb] = useState<number | null>(null);
+  const [isSealing, setIsSealing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadedPublicUrl, setUploadedPublicUrl] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Toast & Modals
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [previewVideoModalUrl, setPreviewVideoModalUrl] = useState<string | null>(null);
-
-  // Packaging supplies selection & deduction per parcel
+  // Packaging Supplies & Extra Items
   const [selectedPackagingQtys, setSelectedPackagingQtys] = useState<Record<string, number>>({});
   const [packagingDeducted, setPackagingDeducted] = useState<boolean>(false);
-
-  // Add Freebies & Stands into box (card picker modal + cost accounting)
-  const [showExtraBoxPickerModal, setShowExtraBoxPickerModal] = useState<boolean>(false);
-  const [extraPickerTab, setExtraPickerTab] = useState<
-    'STONE_FREEBIE' | 'GIFT_NON_STONE' | 'STAND'
-  >('STONE_FREEBIE');
-  const [extraPickerSearch, setExtraPickerSearch] = useState<string>('');
-  const [extraPickerQtys, setExtraPickerQtys] = useState<Record<string, number>>({});
   const [isSavingExtraItems, setIsSavingExtraItems] = useState<boolean>(false);
 
-  // Past Packing Records & Search
-  const [packingRecords, setPackingRecords] = useState<PackingLog[]>([]);
+  // History & Preview
+  const [localPackingRecords, setLocalPackingRecords] = useState<PackingLog[]>([]);
   const [searchHistoryQuery, setSearchHistoryQuery] = useState<string>('');
+  const [previewVideoModalUrl, setPreviewVideoModalUrl] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Refs
+  // DOM & Engine Refs
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
+  const arOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const scanIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const lastScanTimestampRef = useRef<number>(0);
-  const lastScannedCodeRef = useRef<string>('');
-  const zxingReaderRef = useRef<any>(null);
-  const remotePcRef = useRef<RTCPeerConnection | null>(null);
-  const remotePollRef = useRef<NodeJS.Timeout | null>(null);
-  const appliedCamCandidatesRef = useRef<Set<string>>(new Set());
-  const remoteOfferSetRef = useRef<boolean>(false);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cameraStartPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
+  const autoOpenedUrlOrderRef = useRef<boolean>(false);
 
-  // Active Target Ref for async recording termination
+  // AR Scanner Refs (zero re-mounts during recording ticks)
+  const detectorRefs = useRef<{
+    nativeDetector: BrowserBarcodeDetectorInstance | null;
+    zxingReader: ZXingReaderInstance | null;
+  }>({ nativeDetector: null, zxingReader: null });
+  const trackedOverlayRef = useRef<TrackedBarcodeOverlay | null>(null);
+  const detectInFlightRef = useRef<boolean>(false);
+  const lastDetectAtRef = useRef<number>(0);
+  const lastScannedCodeRef = useRef<string>('');
+  const lastScanTimestampRef = useRef<number>(0);
+  const prefersReducedMotionRef = useRef<boolean>(false);
+
+  // Live WebRTC Receiver / Sender Cleanup Refs
+  const stopReceiverRef = useRef<(() => void) | null>(null);
+  const stopSenderRef = useRef<(() => void) | null>(null);
+
+  // Live State Refs (prevents ALL stale closures in rAF / MediaRecorder.onstop)
+  const recordingDurationRef = useRef<number>(0);
+  const lineVerifiedTimestampsRef = useRef<Record<number, number>>({});
+  const checkedLineCountsRef = useRef<Record<number, number>>({});
+  const packingNotesRef = useRef<string>('');
+  const shippingCostInputRef = useRef<string>('');
+  const soundEnabledRef = useRef<boolean>(true);
+  const autoScanEnabledRef = useRef<boolean>(true);
+  const packingStepRef = useRef<PackingStep>('STEP_1_SCAN_ORDER');
+  const selectedOrderRef = useRef<Order | null>(null);
+  const ordersRef = useRef<Order[]>([]);
+  const productsRef = useRef<Product[]>([]);
+
   const activeTargetRef = useRef<{
     order: Order | null;
     sku: string | null;
@@ -198,841 +238,196 @@ export default function PackingPage() {
     productName: null,
   });
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  // -------------------------------------------------------------
-  // Web Audio API Synthesizer (Instant Audio Feedback)
-  // -------------------------------------------------------------
-  const playAudioCue = (type: 'order_open' | 'item_verified' | 'all_items_ready' | 'box_sealed' | 'error') => {
-    if (!soundEnabled) return;
-    try {
-      const win = window as PackingWindow;
-      const AudioCtx = window.AudioContext || win.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-
-      if (type === 'order_open') {
-        // High ascending double-beep (880Hz -> 1320Hz)
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        osc.frequency.setValueAtTime(1320, ctx.currentTime + 0.08);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.22);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.22);
-      } else if (type === 'item_verified') {
-        // Crisp single verification beep (1046Hz - C6)
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
-        gain.gain.setValueAtTime(0.22, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.16);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.16);
-      } else if (type === 'all_items_ready') {
-        // Joyful 3-tone arpeggio (C5 -> E5 -> G5)
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-        osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.09);
-        osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.18);
-        gain.gain.setValueAtTime(0.22, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.38);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.38);
-      } else if (type === 'box_sealed') {
-        // Grand Final Chime (784Hz -> 1046Hz)
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(783.99, ctx.currentTime);
-        osc.frequency.setValueAtTime(1046.5, ctx.currentTime + 0.12);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.35);
-      } else {
-        // Error Buzz (220Hz)
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(220, ctx.currentTime);
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.25);
-      }
-    } catch (e) {
-      console.warn('AudioContext error:', e);
-    }
-  };
-
-  // 1. Initial Load: Products, Orders, Local Records & ZXing CDN polyfill
+  // Sync live refs
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      try {
-        const prods = await fetchProducts();
-        setProducts(prods);
+    recordingDurationRef.current = recordingDuration;
+  }, [recordingDuration]);
 
-        let loadedOrders: Order[] = [];
-        try {
-          const res = await fetch('/api/orders');
-          if (res.ok) {
-            const ords = await res.json();
-            if (Array.isArray(ords)) {
-              loadedOrders = ords;
-              setOrders(ords);
-            }
-          } else {
-            const localOrds = localStorage.getItem(LS_ORDERS);
-            if (localOrds) {
-              loadedOrders = JSON.parse(localOrds);
-              setOrders(loadedOrders);
-            }
-          }
-        } catch {
-          const localOrds = localStorage.getItem(LS_ORDERS);
-          if (localOrds) {
-            loadedOrders = JSON.parse(localOrds);
-            setOrders(loadedOrders);
-          }
-        }
-
-        // Merge Cloud order packing videos + localStorage records (deduplicated)
-        let localList: PackingLog[] = [];
-        const localRecs = localStorage.getItem(LS_PACKING_RECORDS);
-        if (localRecs) {
-          try {
-            localList = JSON.parse(localRecs);
-          } catch {
-            localList = [];
-          }
-        }
-
-        const cloudList: PackingLog[] = loadedOrders
-          .filter((o) => Boolean(o.packing_video_url))
-          .map((o) => ({
-            id: `cloud_${o.id}`,
-            order_id: o.id,
-            order_no: o.order_no,
-            sku: o.items?.[0]?.sku || null,
-            product_name: o.items?.map((i) => i.name).join(', ') || 'หิน Vivida Crystal',
-            customer_name: o.customer_name,
-            customer_ig: null,
-            video_url: o.packing_video_url!,
-            duration_seconds: 0,
-            packed_at: o.packed_at || o.created_at,
-            packed_items_log: o.packed_items_log || null,
-            tracking_no: o.tracking_no || null,
-            notes: o.notes || null,
-          }));
-
-        const seenKeys = new Set<string>();
-        const mergedRecords: PackingLog[] = [];
-        for (const rec of [...cloudList, ...localList]) {
-          const key = rec.order_no || rec.video_url;
-          if (key && seenKeys.has(key)) continue;
-          if (key) seenKeys.add(key);
-          mergedRecords.push(rec);
-        }
-        mergedRecords.sort(
-          (a, b) => new Date(b.packed_at).getTime() - new Date(a.packed_at).getTime()
-        );
-        setPackingRecords(mergedRecords);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
-
-    // Dynamically inject ZXing scanner script as fallback for browsers without native BarcodeDetector
-    if (typeof window !== 'undefined' && !('BarcodeDetector' in window) && !(window as any).ZXing) {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';
-      script.async = true;
-      document.head.appendChild(script);
-    }
-
-    // Camera starts only when user enters the interactive beta studio
-    return () => {
-      stopCamera();
-    };
-  }, []);
-
-  // Auto-start default camera on studio mount
   useEffect(() => {
-    startCamera();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    lineVerifiedTimestampsRef.current = lineVerifiedTimestamps;
+  }, [lineVerifiedTimestamps]);
 
-  // Sync activeTargetRef
+  useEffect(() => {
+    checkedLineCountsRef.current = checkedLineCounts;
+  }, [checkedLineCounts]);
+
+  useEffect(() => {
+    packingNotesRef.current = packingNotes;
+  }, [packingNotes]);
+
+  useEffect(() => {
+    shippingCostInputRef.current = shippingCostInput;
+  }, [shippingCostInput]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    autoScanEnabledRef.current = autoScanEnabled;
+  }, [autoScanEnabled]);
+
+  useEffect(() => {
+    packingStepRef.current = packingStep;
+  }, [packingStep]);
+
+  useEffect(() => {
+    selectedOrderRef.current = selectedOrder;
+  }, [selectedOrder]);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
   useEffect(() => {
     const matchedProduct = products.find((p) => p.sku === selectedSku);
     activeTargetRef.current = {
       order: selectedOrder,
       sku: selectedSku || (selectedOrder?.items[0]?.sku ?? null),
-      trackingNo: trackingNo || selectedOrder?.tracking_no || null,
-      customerIg: customerIg || (selectedOrder?.channel === 'INSTAGRAM' ? selectedOrder.customer_name : null),
+      trackingNo: trackingNo.trim() || selectedOrder?.tracking_no || null,
+      customerIg:
+        customerIg.trim() ||
+        (selectedOrder?.channel === 'INSTAGRAM' ? selectedOrder.customer_name : null),
       productName: selectedOrder
         ? selectedOrder.items.map((i) => i.name).join(', ')
         : matchedProduct?.name || selectedSku || 'หิน Vivida Crystal',
     };
   }, [selectedOrder, selectedSku, trackingNo, customerIg, products]);
 
-  // Enumerate available cameras (local webcam, USB, Iriun, Camo, Continuity Camera)
-  const refreshVideoDevices = async () => {
-    try {
-      if (!navigator.mediaDevices?.enumerateDevices) return;
-      const all = await navigator.mediaDevices.enumerateDevices();
-      const vids = all.filter((d) => d.kind === 'videoinput');
-      setVideoDevices(vids);
-    } catch {
-      // ignore
-    }
-  };
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const savedDev = localStorage.getItem(LS_CAMERA_DEVICE_ID);
-      if (savedDev) setSelectedDeviceId(savedDev);
-      refreshVideoDevices();
-    }
-    return () => {
-      if (remotePollRef.current) clearInterval(remotePollRef.current);
-      if (remotePcRef.current) remotePcRef.current.close();
-    };
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMessage(null), 3500);
   }, []);
 
-  const stopRemoteCameraSession = () => {
-    if (remotePollRef.current) {
-      clearInterval(remotePollRef.current);
-      remotePollRef.current = null;
-    }
-    if (remotePcRef.current) {
-      remotePcRef.current.close();
-      remotePcRef.current = null;
-    }
-    remoteOfferSetRef.current = false;
-    appliedCamCandidatesRef.current.clear();
-    setRemoteCameraStatus('idle');
-    setIsRemoteCameraActive(false);
-  };
-
-  const startRemoteCameraSession = async () => {
-    stopCamera();
-    stopRemoteCameraSession();
-    setCameraError(null);
-
-    const newRoom = `PK${Math.floor(1000 + Math.random() * 9000)}`;
-    setRemoteRoomId(newRoom);
-    setRemoteCameraStatus('waiting');
-    setShowRemoteQrModal(true);
-
-    try {
-      await fetch('/api/packing/signal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: newRoom, action: 'create' }),
-      });
-
-      const pc = new RTCPeerConnection(RTC_CONFIG);
-      remotePcRef.current = pc;
-
-      pc.ontrack = (ev) => {
-        const incomingStream = ev.streams[0] || new MediaStream([ev.track]);
-        mediaStreamRef.current = incomingStream;
-        if (videoPreviewRef.current) {
-          videoPreviewRef.current.srcObject = incomingStream;
-          videoPreviewRef.current.play().catch(() => {});
-        }
-        setIsCameraActive(true);
-        setIsRemoteCameraActive(true);
-        setRemoteCameraStatus('connected');
-        setShowRemoteQrModal(false);
-        showToast('📱 เชื่อมต่อกล้องมือถือสำเร็จ! พร้อมสแกนและอัดคลิปได้เลย');
-      };
-
-      pc.onicecandidate = async (ev) => {
-        if (ev.candidate) {
-          try {
-            await fetch('/api/packing/signal', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                roomId: newRoom,
-                action: 'candidate',
-                role: 'host',
-                candidate: ev.candidate.toJSON(),
-              }),
-            });
-          } catch {
-            // ignore
-          }
-        }
-      };
-
-      remotePollRef.current = setInterval(async () => {
-        try {
-          const res = await fetch(
-            `/api/packing/signal?room=${encodeURIComponent(newRoom)}&t=${Date.now()}`,
-            { cache: 'no-store' }
-          );
-          if (!res.ok) return;
-          const room = await res.json();
-
-          if (room.offer && !remoteOfferSetRef.current && pc.signalingState !== 'closed') {
-            remoteOfferSetRef.current = true;
-            await pc.setRemoteDescription(new RTCSessionDescription(room.offer));
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-
-            // Wait briefly for ICE candidates to bake into localDescription (Vanilla ICE)
-            await new Promise<void>((resolve) => {
-              if (pc.iceGatheringState === 'complete') {
-                resolve();
-                return;
-              }
-              const timer = setTimeout(resolve, 1800);
-              const onState = () => {
-                if (pc.iceGatheringState === 'complete') {
-                  clearTimeout(timer);
-                  pc.removeEventListener('icegatheringstatechange', onState);
-                  resolve();
-                }
-              };
-              pc.addEventListener('icegatheringstatechange', onState);
-            });
-
-            const finalAnswer = pc.localDescription || answer;
-            await fetch('/api/packing/signal', {
-              method: 'POST',
-              cache: 'no-store',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                roomId: newRoom,
-                action: 'answer',
-                answer: { type: finalAnswer.type, sdp: finalAnswer.sdp },
-              }),
-            });
-          }
-
-          if (remoteOfferSetRef.current && Array.isArray(room.cameraCandidates)) {
-            for (const cand of room.cameraCandidates) {
-              const key = JSON.stringify(cand);
-              if (!appliedCamCandidatesRef.current.has(key)) {
-                appliedCamCandidatesRef.current.add(key);
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(cand));
-                } catch {
-                  // ignore
-                }
-              }
-            }
-          }
-        } catch {
-          // keep polling
-        }
-      }, 800);
-    } catch (err: any) {
-      setCameraError(`ไม่สามารถสร้างห้องรับภาพมือถือได้: ${err?.message || ''}`);
-      setRemoteCameraStatus('idle');
-    }
-  };
-
-  // 2. Camera Controls
-  const startCamera = async (
-    facing: 'user' | 'environment' = cameraFacing,
-    overrideDeviceId?: string,
-    overrideMic?: boolean
-  ): Promise<MediaStream | null> => {
-    stopCamera();
-    stopRemoteCameraSession();
-    setCameraError(null);
-    const targetDeviceId = overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
-    const useMic = overrideMic !== undefined ? overrideMic : isMicEnabled;
-
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับการเข้าถึงกล้องโดยตรง');
-      }
-
-      const videoConstraints: MediaTrackConstraints =
-        targetDeviceId && targetDeviceId !== 'auto'
-          ? {
-              deviceId: { exact: targetDeviceId },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            }
-          : {
-              facingMode: facing,
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            };
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraints,
-        audio: useMic,
-      });
-
-      mediaStreamRef.current = stream;
-      if (videoPreviewRef.current) {
-        videoPreviewRef.current.srcObject = stream;
-        videoPreviewRef.current.play().catch(() => {});
-      }
-      setIsCameraActive(true);
-      refreshVideoDevices();
-      return stream;
-    } catch (err: any) {
-      console.error('Camera access error:', err);
-      setCameraError(
-        err.name === 'NotAllowedError'
-          ? useMic
-            ? 'เบราว์เซอร์ถูกปฏิเสธการเข้าถึงกล้อง/ไมค์ กรุณากดอนุญาตในแถบ URL'
-            : 'เบราว์เซอร์ถูกปฏิเสธการเข้าถึงกล้อง กรุณากดอนุญาตการใช้กล้องในแถบ URL'
-          : `ไม่สามารถเปิดกล้องได้: ${err.message || 'เกิดข้อผิดพลาด'}`
-      );
-      setIsCameraActive(false);
-      return null;
-    }
-  };
-
-  const stopCamera = () => {
-    stopRemoteCameraSession();
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
-      mediaStreamRef.current = null;
-    }
-    if (videoPreviewRef.current) {
-      videoPreviewRef.current.srcObject = null;
-    }
-    setIsCameraActive(false);
-  };
-
-  const toggleCameraFacing = () => {
-    const next = cameraFacing === 'user' ? 'environment' : 'user';
-    setCameraFacing(next);
-    setSelectedDeviceId('auto');
-    if (isCameraActive) {
-      startCamera(next, 'auto');
-    }
-  };
-
-  const handleSelectDevice = (deviceId: string) => {
-    setSelectedDeviceId(deviceId);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(LS_CAMERA_DEVICE_ID, deviceId);
-    }
-    startCamera(cameraFacing, deviceId);
-  };
-
-  // 3. MediaRecorder controls
-  const startRecording = async (overrideTarget?: typeof activeTargetRef.current) => {
-    if (overrideTarget) {
-      activeTargetRef.current = overrideTarget;
-    }
-
-    let stream = mediaStreamRef.current;
-    if (!isCameraActive || !stream) {
-      stream = await startCamera();
-      if (!stream) return;
-    }
-
-    recordedChunksRef.current = [];
-    setRecordingDuration(0);
-    setRecordedBlob(null);
-    setRecordedVideoUrl(null);
-    setUploadedPublicUrl(null);
-
-    try {
-      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : MediaRecorder.isTypeSupported('video/mp4')
-        ? 'video/mp4'
-        : '';
-
-      const options = mimeType ? { mimeType } : undefined;
-      const recordStream = isMicEnabled
-        ? stream
-        : new MediaStream(stream.getVideoTracks());
-      const recorder = new MediaRecorder(recordStream, options);
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          recordedChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const type = recorder.mimeType || 'video/webm';
-        const blob = new Blob(recordedChunksRef.current, { type });
-        setRecordedBlob(blob);
-        const url = URL.createObjectURL(blob);
-        setRecordedVideoUrl(url);
-        setRecordingState('recorded');
-
-        // Automatically Index & Save Record!
-        autoIndexAndSaveRecording(blob, url, activeTargetRef.current);
-      };
-
-      recorder.start(1000);
-      mediaRecorderRef.current = recorder;
-      setRecordingState('recording');
-
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-      timerIntervalRef.current = setInterval(() => {
-        setRecordingDuration((prev) => prev + 1);
-      }, 1000);
-    } catch (err: any) {
-      console.error('MediaRecorder start error:', err);
-      alert(`ไม่สามารถเริ่มบันทึกวิดีโอได้: ${err.message}`);
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-    }
-  };
-
-  // 4. In-Camera Barcode Detection Engine
-  const detectBarcodeFromVideoFrame = async (video: HTMLVideoElement): Promise<string | null> => {
-    // Strategy A: Native Browser BarcodeDetector (Supported in modern Chrome, Edge, and iOS/macOS Safari)
-    const win = typeof window !== 'undefined' ? (window as PackingWindow) : undefined;
-    if (win?.BarcodeDetector) {
+  // Audio Cue Synthesizer
+  const playAudioCue = useCallback(
+    (type: 'order_open' | 'item_verified' | 'all_items_ready' | 'box_sealed' | 'error') => {
+      if (!soundEnabledRef.current) return;
       try {
-        const detector = new win.BarcodeDetector({
-          formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'qr_code'],
-        });
-        const barcodes = await detector.detect(video);
-        if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
-          return barcodes[0].rawValue.trim();
+        const win = window as PackingScannerWindow;
+        const AudioCtx = window.AudioContext || win.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (type === 'order_open') {
+          osc.frequency.setValueAtTime(880, ctx.currentTime);
+          osc.frequency.setValueAtTime(1320, ctx.currentTime + 0.08);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.22);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.22);
+        } else if (type === 'item_verified') {
+          osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
+          gain.gain.setValueAtTime(0.2, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.16);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.16);
+        } else if (type === 'all_items_ready') {
+          osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+          osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.09);
+          osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.18);
+          gain.gain.setValueAtTime(0.2, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.36);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.36);
+        } else if (type === 'box_sealed') {
+          osc.frequency.setValueAtTime(783.99, ctx.currentTime);
+          osc.frequency.setValueAtTime(1046.5, ctx.currentTime + 0.12);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.34);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.34);
+        } else {
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(220, ctx.currentTime);
+          gain.gain.setValueAtTime(0.2, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.22);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.22);
         }
       } catch {
-        // Fallback to ZXing
+        // Ignore audio errors on restricted devices
       }
+    },
+    []
+  );
+
+  // Product thumbnail lookup map by id / sku
+  const productBySkuOrId = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      map.set(p.id, p);
+      map.set(p.sku.toLowerCase(), p);
     }
-
-    // Strategy B: ZXing Javascript Decoder fallback
-    if (win?.ZXing) {
-      try {
-        const ZXing = win.ZXing;
-        if (!zxingReaderRef.current) {
-          zxingReaderRef.current = new ZXing.BrowserMultiFormatReader();
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.min(video.videoWidth || 640, 640);
-        canvas.height = Math.min(video.videoHeight || 480, 480);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const res = zxingReaderRef.current.decodeFromCanvas(canvas);
-          if (res && res.getText()) {
-            return res.getText().trim();
-          }
-        }
-      } catch {
-        // No barcode in current frame
-      }
-    }
-
-    return null;
-  };
-
-  // -------------------------------------------------------------
-  // Camera Video Continuous Scanning Loop (Runs at ~4 FPS)
-  // -------------------------------------------------------------
-  useEffect(() => {
-    if (!isCameraActive || recordingState === 'recorded') {
-      if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
-      return;
-    }
-
-    scanIntervalRef.current = setInterval(async () => {
-      if (!videoPreviewRef.current || videoPreviewRef.current.readyState < 2) return;
-
-      try {
-        const detected = await detectBarcodeFromVideoFrame(videoPreviewRef.current);
-        if (detected) {
-          const now = Date.now();
-          // Debounce: prevent duplicate scan within 1.5 seconds for same code
-          if (detected === lastScannedCodeRef.current && now - lastScanTimestampRef.current < 1500) {
-            return;
-          }
-
-          lastScannedCodeRef.current = detected;
-          lastScanTimestampRef.current = now;
-          setLastDetectedCode(detected);
-
-          // Handle the barcode in the current workflow step!
-          handleCameraDecodedBarcode(detected);
-        }
-      } catch (e) {
-        // Frame scan error
-      }
-    }, 280);
-
-    return () => {
-      if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
-    };
-  }, [isCameraActive, recordingState, packingStep, selectedOrder, checkedItemSkus, orders, products, recordingDuration]);
-
-  // Auto-open order if ?order_no=INV-... is passed in URL query parameter
-  useEffect(() => {
-    if (typeof window === 'undefined' || orders.length === 0 || selectedOrder) return;
-    const params = new URLSearchParams(window.location.search);
-    const urlOrderNo = params.get('order_no');
-    if (urlOrderNo) {
-      const matched = orders.find(
-        (o) => o.order_no.toLowerCase() === urlOrderNo.trim().toLowerCase()
-      );
-      if (matched) {
-        openOrderBoxAndStartRecording(matched);
-      }
-    }
-  }, [orders]);
-
-  // Extract order_no if the scanned QR code is a full URL (e.g. https://.../packing?order_no=INV-...)
-  const extractCodePayload = (raw: string): string => {
-    const trimmed = raw.trim();
-    if (trimmed.includes('order_no=')) {
-      try {
-        const u = new URL(trimmed);
-        const param = u.searchParams.get('order_no');
-        if (param) return param.trim();
-      } catch {
-        const match = trimmed.match(/order_no=([^&]+)/i);
-        if (match && match[1]) return decodeURIComponent(match[1]).trim();
-      }
-    }
-    return trimmed;
-  };
-
-  // -------------------------------------------------------------
-  // WORKFLOW LOGIC: Camera & Laser Scanner Decoded Barcode Dispatcher
-  // -------------------------------------------------------------
-  const handleCameraDecodedBarcode = (code: string) => {
-    const cleanCode = extractCodePayload(code);
-    if (!cleanCode) return;
-
-    // STEP 1: Scan Order Barcode / QR on Shipping Label to Open Box & Start Recording
-    if (packingStep === 'STEP_1_SCAN_ORDER') {
-      // Find matching Order by Order No or Tracking No
-      const matchedOrder = orders.find(
-        (o) =>
-          o.order_no.toLowerCase() === cleanCode.toLowerCase() ||
-          (o.tracking_no && o.tracking_no.toLowerCase() === cleanCode.toLowerCase()) ||
-          o.items.some((i) => i.sku.toLowerCase() === cleanCode.toLowerCase())
-      );
-
-      const matchedProduct = products.find((p) => p.sku.toLowerCase() === cleanCode.toLowerCase());
-
-      if (matchedOrder) {
-        openOrderBoxAndStartRecording(matchedOrder);
-      } else if (matchedProduct) {
-        // Single stone quick pack mode
-        openQuickPackForStone(matchedProduct);
-      } else {
-        // Treat as a shipping label tracking number!
-        const autoOrder: Order = {
-          id: `ord_${Date.now()}`,
-          order_no: `ORD-${cleanCode.slice(-6)}`,
-          order_date: new Date().toISOString(),
-          customer_name: 'ลูกค้าพัสดุ ' + cleanCode,
-          channel: 'INSTAGRAM',
-          items: products.slice(0, 1).map((p) => ({
-            product_id: p.id,
-            sku: p.sku,
-            name: p.name,
-            stone_type: p.stone_type,
-            unit_price: p.selling_price,
-            cost_price: p.cost_price,
-            qty: 1,
-            weight_grams: p.weight_grams,
-            r2_thumbnail_url: p.r2_thumbnail_url,
-          })),
-          subtotal: 0,
-          discount: 0,
-          shipping_fee: 0,
-          total_amount: 0,
-          total_cost: 0,
-          profit: 0,
-          payment_method: 'PROMPTPAY',
-          tracking_no: cleanCode,
-          status: 'PAID',
-          created_at: new Date().toISOString(),
-        };
-        openOrderBoxAndStartRecording(autoOrder);
-      }
-      return;
-    }
-
-    // STEP 2: Scan Stone Items & Freebies (GIFT-...) in Box One by One
-    if (packingStep === 'STEP_2_SCAN_ITEMS') {
-      if (!selectedOrder) return;
-
-      // Find if this code matches any item in the order
-      const targetItem = selectedOrder.items.find(
-        (item) => item.sku.toLowerCase() === cleanCode.toLowerCase()
-      );
-
-      if (targetItem) {
-        // Mark this SKU as verified in box
-        if (checkedItemSkus[targetItem.sku]) {
-          showToast(`ℹ️ รายการ ${targetItem.sku} สแกนตรวจจับไปแล้ว`);
-          return;
-        }
-
-        const nextChecked = { ...checkedItemSkus, [targetItem.sku]: true };
-        setCheckedItemSkus(nextChecked);
-        setItemVerifiedTimestamps((prev) => ({
-          ...prev,
-          [targetItem.sku]: recordingDuration,
-        }));
-        playAudioCue('item_verified');
-        const isGift = Boolean(targetItem.sku.startsWith('GIFT'));
-        showToast(
-          `✅ ตรวจพบ${isGift ? 'ของแถม' : 'หิน'}: ${targetItem.name} (${targetItem.sku}) ตอนวินาทีที่ ${formatTime(recordingDuration)}`
-        );
-
-        // Check if ALL items in the order are now verified
-        const allItemsCount = selectedOrder.items.length;
-        const checkedCount = Object.values(nextChecked).filter(Boolean).length;
-
-        if (checkedCount >= allItemsCount) {
-          // UNLOCK STEP 3: SEAL & FINISH!
-          setTimeout(() => {
-            setPackingStep('STEP_3_SEAL_BOX');
-            playAudioCue('all_items_ready');
-            showToast('🎉 บรรจุสินค้าและของแถมครบทุกชิ้นแล้ว! ปลดล็อคขั้นตอนปิดกล่องพัสดุ');
-          }, 400);
-        }
-      } else {
-        playAudioCue('error');
-        showToast(`⚠️ รหัส "${cleanCode}" ไม่ตรงกับรายการสินค้าในบิล ${selectedOrder.order_no}!`);
-      }
-      return;
-    }
-
-    // STEP 3: If in STEP_3_SEAL_BOX and user scans a carrier tracking barcode, populate trackingNo!
-    if (packingStep === 'STEP_3_SEAL_BOX') {
-      if (
-        selectedOrder &&
-        cleanCode.toLowerCase() !== selectedOrder.order_no.toLowerCase() &&
-        !selectedOrder.items.some((i) => i.sku.toLowerCase() === cleanCode.toLowerCase())
-      ) {
-        setTrackingNo(cleanCode);
-        playAudioCue('item_verified');
-        showToast(`🚚 สแกนเลขพัสดุขนส่ง: ${cleanCode} เรียบร้อย!`);
-      }
-    }
-  };
-
-  const handleManualScanSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualScanCode.trim()) return;
-    handleCameraDecodedBarcode(manualScanCode.trim());
-    setManualScanCode('');
-  };
-
-  // Open Order Box & Start Recording
-  const openOrderBoxAndStartRecording = (order: Order) => {
-    setSelectedOrder(order);
-    setTrackingNo(order.tracking_no || '');
-    setShippingCostInput(order.shipping_cost ? String(order.shipping_cost) : '');
-    if (order.channel === 'INSTAGRAM') setCustomerIg(order.customer_name);
-
-    // Reset item check state & timestamps for this order
-    const initialChecks: Record<string, boolean> = {};
-    order.items.forEach((it) => {
-      initialChecks[it.sku] = false;
-    });
-    setCheckedItemSkus(initialChecks);
-    setItemVerifiedTimestamps({});
-
-    // Switch step to Item Packing
-    setPackingStep('STEP_2_SCAN_ITEMS');
-    playAudioCue('order_open');
-
-    // Automatically START Recording!
-    startRecording({
-      order,
-      sku: order.items[0]?.sku || null,
-      trackingNo: order.tracking_no || null,
-      customerIg: order.channel === 'INSTAGRAM' ? order.customer_name : null,
-      productName: order.items.map((i) => i.name).join(', '),
-    });
-
-    showToast(`📦 เปิดบิล ${order.order_no} (${order.customer_name})! เริ่มอัดวิดีโอ ➔ สแกนหินลงกล่องทีละชิ้นได้เลย`);
-  };
-
-  // Quick Pack for Single Stone
-  const openQuickPackForStone = (stone: Product) => {
-    setSelectedSku(stone.sku);
-    setSelectedOrder(null);
-    setCheckedItemSkus({ [stone.sku]: true });
-    setItemVerifiedTimestamps({ [stone.sku]: 0 });
-    setPackingStep('STEP_3_SEAL_BOX');
-    playAudioCue('order_open');
-
-    startRecording({
-      order: null,
-      sku: stone.sku,
-      trackingNo: trackingNo || null,
-      customerIg: customerIg || null,
-      productName: stone.name,
-    });
-
-    showToast(`💎 กล้องตรวจพบหิน ${stone.sku}! เริ่มอัดวิดีโอเรียบร้อย`);
-  };
-
-  // Manual Toggle Item Check (in case camera focus was blurry on label)
-  const handleManualToggleItem = (sku: string) => {
-    const willBeChecked = !checkedItemSkus[sku];
-    const nextChecked = { ...checkedItemSkus, [sku]: willBeChecked };
-    setCheckedItemSkus(nextChecked);
-
-    if (willBeChecked) {
-      setItemVerifiedTimestamps((prev) => ({
-        ...prev,
-        [sku]: recordingDuration,
-      }));
-      playAudioCue('item_verified');
-    }
-
-    if (selectedOrder) {
-      const allCount = selectedOrder.items.length;
-      const checkedCount = Object.values(nextChecked).filter(Boolean).length;
-      if (checkedCount >= allCount) {
-        setPackingStep('STEP_3_SEAL_BOX');
-        playAudioCue('all_items_ready');
-        showToast('🎉 บรรจุสินค้าครบทุกชิ้นแล้ว! ปลดล็อคขั้นตอนปิดกล่องพัสดุ');
-      } else {
-        setPackingStep('STEP_2_SCAN_ITEMS');
-      }
-    }
-  };
-
-  // Packaging supplies derived from products
-  const packagingItems = useMemo(() => {
-    return products.filter((p) => isPackagingItem(p));
+    return map;
   }, [products]);
+
+  // Derived Packing History (Cleanly merge cloud orders + local-only records)
+  const packingRecords = useMemo(() => {
+    const cloudList: PackingLog[] = orders
+      .filter((o) => Boolean(o.packing_video_url))
+      .map((o) => ({
+        id: `cloud_${o.id}`,
+        order_id: o.id,
+        order_no: o.order_no,
+        sku: o.items?.[0]?.sku || null,
+        product_name: o.items?.map((i) => i.name).join(', ') || 'หิน Vivida Crystal',
+        customer_name: o.customer_name,
+        customer_ig: null,
+        video_url: o.packing_video_url!,
+        duration_seconds: 0,
+        packed_at: o.packed_at || o.created_at,
+        packed_items_log: o.packed_items_log || null,
+        tracking_no: o.tracking_no || null,
+        notes: o.notes || null,
+      }));
+
+    // Keep local records that aren't duplicated by cloud order_no (or retain duration from local if matching)
+    const localDurationByOrder = new Map<string, number>();
+    for (const loc of localPackingRecords) {
+      if (loc.order_no && loc.duration_seconds > 0 && !localDurationByOrder.has(loc.order_no)) {
+        localDurationByOrder.set(loc.order_no, loc.duration_seconds);
+      }
+    }
+
+    const enrichedCloud = cloudList.map((c) => ({
+      ...c,
+      duration_seconds:
+        (c.order_no ? localDurationByOrder.get(c.order_no) : 0) || c.duration_seconds,
+    }));
+
+    const seenKeys = new Set<string>();
+    const merged: PackingLog[] = [];
+    for (const rec of [...enrichedCloud, ...localPackingRecords]) {
+      const key = rec.order_no ? `ord:${rec.order_no}` : `url:${rec.video_url}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      merged.push(rec);
+    }
+
+    merged.sort((a, b) => new Date(b.packed_at).getTime() - new Date(a.packed_at).getTime());
+    return merged;
+  }, [orders, localPackingRecords]);
+
+  // Catalogs for visual mini-cards
+  const packagingItems = useMemo(() => products.filter((p) => isPackagingItem(p)), [products]);
+  const packagingBoxes = useMemo(
+    () => packagingItems.filter((p) => p.stone_type === 'กล่องพัสดุ'),
+    [packagingItems]
+  );
+  const packagingAccessories = useMemo(
+    () => packagingItems.filter((p) => p.stone_type !== 'กล่องพัสดุ'),
+    [packagingItems]
+  );
 
   const extraCatalog = useMemo(() => {
     const inStock = (p: Product) =>
@@ -1044,67 +439,1038 @@ export default function PackingPage() {
     };
   }, [products]);
 
-  const filteredExtraCatalog = useMemo(() => {
-    const list = extraCatalog[extraPickerTab] || [];
-    const q = extraPickerSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (p) =>
-        p.sku.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        (p.stone_type || '').toLowerCase().includes(q)
+  // Default 1 thank-you card when packaging items load
+  useEffect(() => {
+    const card = packagingItems.find(
+      (p) => p.sku === 'PKG-CARD-001' && (p.qty_on_hand || 0) > 0
     );
-  }, [extraCatalog, extraPickerTab, extraPickerSearch]);
+    if (card) {
+      setSelectedPackagingQtys((prev) =>
+        Object.keys(prev).length === 0 ? { [card.id]: 1 } : prev
+      );
+    }
+  }, [packagingItems]);
 
-  const selectedExtraSummary = useMemo(() => {
-    let count = 0;
-    let totalCost = 0;
-    const list: Array<{ product: Product; qty: number }> = [];
-    for (const [pid, qty] of Object.entries(extraPickerQtys)) {
-      if (qty > 0) {
-        const prod = products.find((p) => p.id === pid);
-        if (prod) {
-          count += qty;
-          totalCost += (Number(prod.cost_price) || 0) * qty;
-          list.push({ product: prod, qty });
+  // Initial Data Load & ZXing Fallback Injection
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      prefersReducedMotionRef.current = window.matchMedia(
+        '(prefers-reduced-motion: reduce)'
+      ).matches;
+
+      const win = window as PackingScannerWindow;
+      if (win.BarcodeDetector) {
+        setActiveScanEngine('native');
+      } else {
+        setActiveScanEngine('zxing');
+        if (!win.ZXing) {
+          const script = document.createElement('script');
+          script.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';
+          script.async = true;
+          document.head.appendChild(script);
         }
       }
+
+      const savedDev = localStorage.getItem(LS_CAMERA_DEVICE_ID);
+      if (savedDev) setSelectedDeviceId(savedDev);
     }
-    return { count, totalCost, list };
-  }, [extraPickerQtys, products]);
 
-  const adjustExtraPickerQty = (product: Product, delta: number) => {
-    const maxQty = Math.max(0, Number(product.qty_on_hand) || 0);
-    setExtraPickerQtys((prev) => {
-      const nextVal = Math.min(maxQty, Math.max(0, (prev[product.id] || 0) + delta));
-      const next = { ...prev };
-      if (nextVal === 0) {
-        delete next[product.id];
-      } else {
-        next[product.id] = nextVal;
+    async function loadData() {
+      setLoading(true);
+      try {
+        const prods = await fetchProducts();
+        setProducts(prods);
+
+        let loadedOrders: Order[] = [];
+        try {
+          const res = await fetch('/api/orders', { cache: 'no-store' });
+          if (res.ok) {
+            const ords = await res.json();
+            if (Array.isArray(ords)) {
+              loadedOrders = ords;
+            }
+          }
+        } catch {
+          // fallback below
+        }
+        if (loadedOrders.length === 0 && typeof window !== 'undefined') {
+          const localOrds = localStorage.getItem(LS_ORDERS);
+          if (localOrds) {
+            try {
+              loadedOrders = JSON.parse(localOrds);
+            } catch {
+              loadedOrders = [];
+            }
+          }
+        }
+        setOrders(loadedOrders);
+
+        if (typeof window !== 'undefined') {
+          const rawLocal = localStorage.getItem(LS_PACKING_RECORDS);
+          if (rawLocal) {
+            try {
+              const parsed: PackingLog[] = JSON.parse(rawLocal);
+              // Keep only non-cloud local records to prevent duplication
+              const localOnly = Array.isArray(parsed)
+                ? parsed.filter((r) => !String(r.id || '').startsWith('cloud_'))
+                : [];
+              setLocalPackingRecords(localOnly);
+            } catch {
+              setLocalPackingRecords([]);
+            }
+          }
+        }
+      } finally {
+        setLoading(false);
       }
-      return next;
-    });
+    }
+
+    loadData();
+
+    return () => {
+      stopCamera();
+      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (stopReceiverRef.current) {
+        stopReceiverRef.current();
+        stopReceiverRef.current = null;
+      }
+      if (stopSenderRef.current) {
+        stopSenderRef.current();
+        stopSenderRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Device Enumeration
+  const refreshVideoDevices = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const all = await navigator.mediaDevices.enumerateDevices();
+      setVideoDevices(all.filter((d) => d.kind === 'videoinput'));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const stopRemoteCameraSession = useCallback(() => {
+    if (stopReceiverRef.current) {
+      stopReceiverRef.current();
+      stopReceiverRef.current = null;
+    }
+    if (stopSenderRef.current) {
+      stopSenderRef.current();
+      stopSenderRef.current = null;
+    }
+    setReceiverStatus('idle');
+    setReceiverMsg('');
+    setSenderStatus('idle');
+    setSenderMsg('');
+    setIsRemoteCameraActive(false);
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    stopRemoteCameraSession();
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (videoPreviewRef.current) {
+      videoPreviewRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+  }, [stopRemoteCameraSession]);
+
+  const startCamera = useCallback(
+    async (
+      facing: 'user' | 'environment' = cameraFacing,
+      overrideDeviceId?: string,
+      overrideMic?: boolean
+    ): Promise<MediaStream | null> => {
+      // If a camera init is already running with default params, await it instead of racing
+      if (
+        cameraStartPromiseRef.current &&
+        overrideDeviceId === undefined &&
+        overrideMic === undefined
+      ) {
+        return cameraStartPromiseRef.current;
+      }
+
+      const promise = (async (): Promise<MediaStream | null> => {
+        stopCamera();
+        setCameraError(null);
+        const targetDeviceId =
+          overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
+        const useMic = overrideMic !== undefined ? overrideMic : isMicEnabled;
+
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error(
+              'เบราว์เซอร์นี้ไม่รองรับการเข้าถึงกล้องโดยตรง (แนะนำเปิดผ่าน HTTPS บน Chrome หรือ Safari)'
+            );
+          }
+
+          const videoConstraints: MediaTrackConstraints =
+            targetDeviceId && targetDeviceId !== 'auto'
+              ? {
+                  deviceId: { exact: targetDeviceId },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                }
+              : {
+                  facingMode: { ideal: facing },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 },
+                };
+
+          let stream: MediaStream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: videoConstraints,
+              audio: useMic,
+            });
+          } catch (exactErr: any) {
+            // Fallback to auto device if saved deviceId was unplugged
+            if (targetDeviceId !== 'auto' && exactErr?.name === 'OverconstrainedError') {
+              setSelectedDeviceId('auto');
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: useMic,
+              });
+            } else {
+              throw exactErr;
+            }
+          }
+
+          mediaStreamRef.current = stream;
+          if (videoPreviewRef.current) {
+            videoPreviewRef.current.srcObject = stream;
+            await videoPreviewRef.current.play().catch(() => {});
+          }
+          setIsCameraActive(true);
+          refreshVideoDevices();
+          return stream;
+        } catch (err: any) {
+          setCameraError(
+            err?.name === 'NotAllowedError'
+              ? useMic
+                ? 'เบราว์เซอร์ปฏิเสธสิทธิ์กล้องหรือไมโครโฟน กรุณากดอนุญาตที่แถบ URL แล้วลองใหม่'
+                : 'เบราว์เซอร์ปฏิเสธสิทธิ์เข้าถึงกล้อง กรุณากดอนุญาตที่แถบ URL แล้วลองใหม่'
+              : `ไม่สามารถเปิดกล้องได้: ${err?.message || 'ไม่พบอุปกรณ์กล้อง'}`
+          );
+          setIsCameraActive(false);
+          return null;
+        } finally {
+          cameraStartPromiseRef.current = null;
+        }
+      })();
+
+      cameraStartPromiseRef.current = promise;
+      return promise;
+    },
+    [cameraFacing, isMicEnabled, refreshVideoDevices, selectedDeviceId, stopCamera]
+  );
+
+  // Auto-start camera once on mount
+  useEffect(() => {
+    refreshVideoDevices();
+    startCamera();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 1-Tap Live Video Receiver on Mac (identical pattern to /measure LiveRemoteReceiver)
+  const startLiveReceiverMode = useCallback(
+    (room = DEFAULT_PACKING_ROOM, openQr = false) => {
+      stopCamera();
+      setCameraError(null);
+      setRemoteRoomId(room);
+      setReceiverStatus('waiting');
+      setReceiverMsg(
+        `เปิดรับสัญญาณห้อง ${room} แล้ว — กด "ส่งวิดีโอสดขึ้น Mac" บนมือถือได้เลย`
+      );
+      if (openQr) setShowRemoteQrModal(true);
+
+      stopReceiverRef.current = startLiveVideoReceiver(room, {
+        onStatus: (st, msg) => {
+          setReceiverStatus(st);
+          if (msg) setReceiverMsg(msg);
+          if (st === 'connected') {
+            setShowRemoteQrModal(false);
+          }
+          if (st === 'error' && msg) {
+            setCameraError(msg);
+          }
+        },
+        onStream: (incomingStream) => {
+          mediaStreamRef.current = incomingStream;
+          if (videoPreviewRef.current) {
+            videoPreviewRef.current.srcObject = incomingStream;
+            videoPreviewRef.current.play().catch(() => {});
+          }
+          setIsCameraActive(true);
+          setIsRemoteCameraActive(true);
+          showToast('รับภาพสดจากกล้องมือถือแล้ว พร้อมสแกนบาร์โค้ด AR และบันทึกคลิป');
+        },
+      });
+    },
+    [showToast, stopCamera]
+  );
+
+  // 1-Tap Live Video Broadcast from Mobile to Mac (identical pattern to /measure)
+  const toggleLiveSenderMode = useCallback(async () => {
+    if (senderStatus !== 'idle') {
+      if (stopSenderRef.current) {
+        stopSenderRef.current();
+        stopSenderRef.current = null;
+      }
+      setSenderStatus('idle');
+      setSenderMsg('');
+      showToast('หยุดส่งวิดีโอสดขึ้น Mac แล้ว');
+      return;
+    }
+
+    // Stop receiver if it was running on this device
+    if (stopReceiverRef.current) {
+      stopReceiverRef.current();
+      stopReceiverRef.current = null;
+      setReceiverStatus('idle');
+      setReceiverMsg('');
+      setIsRemoteCameraActive(false);
+    }
+
+    let stream = mediaStreamRef.current;
+    if (!stream || stream.getVideoTracks().every((t) => t.readyState === 'ended')) {
+      stream = await startCamera('environment');
+      if (!stream) return;
+    }
+
+    setRemoteRoomId(DEFAULT_PACKING_ROOM);
+    stopSenderRef.current = startLiveVideoSender(
+      stream,
+      DEFAULT_PACKING_ROOM,
+      (st, msg) => {
+        setSenderStatus(st);
+        if (msg) setSenderMsg(msg);
+      },
+      { includeAudio: isMicEnabled }
+    );
+    showToast('เริ่มส่งภาพสดจากกล้องมือถือไปยัง Mac แล้ว');
+  }, [isMicEnabled, senderStatus, showToast, startCamera]);
+
+  // Auto-Index & Cloud R2 Upload (Zero stale closures!)
+  const autoIndexAndSaveRecording = useCallback(
+    async (blob: Blob, localUrl: string) => {
+      setIsUploading(true);
+      setUploadError(null);
+
+      // Snapshot LIVE ref values right when recording stops
+      const target = { ...activeTargetRef.current };
+      const finalDuration = recordingDurationRef.current;
+      const finalTimestamps = { ...lineVerifiedTimestampsRef.current };
+      const finalNotes = packingNotesRef.current.trim() || null;
+      const shipCostNum = Math.max(0, parseFloat(shippingCostInputRef.current) || 0);
+
+      let finalUrl = localUrl;
+      const rawMime = (blob.type || 'video/webm').toLowerCase();
+      const baseContentType = rawMime.split(';')[0].trim() || 'video/webm';
+      const ext = baseContentType.includes('mp4') ? 'mp4' : 'webm';
+
+      const cleanTrack = target.trackingNo
+        ? target.trackingNo.replace(/[^a-zA-Z0-9_-]/g, '')
+        : '';
+      const cleanOrder = target.order?.order_no
+        ? target.order.order_no.replace(/[^a-zA-Z0-9_-]/g, '')
+        : '';
+      const cleanSku = target.sku ? target.sku.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+
+      const fileName = `PACK_${cleanTrack ? `${cleanTrack}_` : ''}${cleanOrder ? `${cleanOrder}_` : ''}${cleanSku ? `${cleanSku}_` : ''}${Date.now()}.${ext}`;
+      let uploadedCloudUrl: string | null = null;
+      let lastErrMsg: string | null = null;
+
+      try {
+        // 1. Direct Presigned R2 PUT upload (handles large videos cleanly)
+        const preRes = await fetch('/api/upload-presigned', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName,
+            folder: 'packing',
+            sku: cleanSku || undefined,
+            contentType: baseContentType,
+            fileSize: blob.size,
+          }),
+        });
+
+        if (preRes.ok) {
+          const preData = await preRes.json();
+          const uploadUrl: string | undefined = preData.uploadUrl;
+          const resolvedPublicUrl: string | undefined =
+            preData.publicFileUrl || preData.publicUrl;
+          const signedContentType: string = preData.contentType || baseContentType;
+
+          if (uploadUrl && resolvedPublicUrl) {
+            const putRes = await fetch(uploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': signedContentType },
+              body: blob,
+            });
+            if (putRes.ok) {
+              uploadedCloudUrl = resolvedPublicUrl;
+            } else {
+              lastErrMsg = `R2 PUT ตอบกลับ HTTP ${putRes.status}`;
+            }
+          }
+        } else {
+          const errJson = await preRes.json().catch(() => ({}));
+          lastErrMsg = errJson.error || `Presigned API HTTP ${preRes.status}`;
+        }
+
+        // 2. Fallback to /api/upload for clips < 9MB
+        if (!uploadedCloudUrl && blob.size < 9 * 1024 * 1024) {
+          const cleanBlob = new Blob([blob], { type: baseContentType });
+          const formData = new FormData();
+          formData.append('file', cleanBlob, fileName);
+          formData.append('folder', 'packing');
+          if (cleanSku) formData.append('sku', cleanSku);
+
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            body: formData,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.url && data.url.startsWith('http')) {
+              uploadedCloudUrl = data.url;
+            }
+          } else {
+            const errJson = await res.json().catch(() => ({}));
+            lastErrMsg = errJson.error || lastErrMsg;
+          }
+        }
+
+        if (uploadedCloudUrl) {
+          finalUrl = uploadedCloudUrl;
+          showToast('อัปโหลดคลิปแพ็กของขึ้น Cloudflare R2 สำเร็จ');
+        } else {
+          setUploadError(lastErrMsg || 'อัปโหลดขึ้นคลาวด์ไม่สำเร็จ กรุณาดาวน์โหลดเก็บไว้ในเครื่อง');
+          showToast('อัปโหลดคลิปขึ้นคลาวด์ไม่สำเร็จ กรุณากดดาวน์โหลดเก็บไว้');
+        }
+      } catch (e: any) {
+        const msg = e?.message || 'เครือข่ายขัดข้องขณะอัปโหลดคลิป';
+        setUploadError(msg);
+        showToast('อัปโหลดคลิปขึ้นคลาวด์ไม่สำเร็จ กรุณากดดาวน์โหลดเก็บไว้');
+      } finally {
+        setIsUploading(false);
+        setIsSealing(false);
+      }
+
+      setUploadedPublicUrl(uploadedCloudUrl);
+
+      const packedAtIso = new Date().toISOString();
+      const itemsLog: PackedItemLogEntry[] = target.order
+        ? target.order.items.map((it, idx) => ({
+            sku: it.sku,
+            name: it.name,
+            verified_at_second: finalTimestamps[idx] ?? 0,
+          }))
+        : target.sku
+        ? [{ sku: target.sku, name: target.productName || undefined, verified_at_second: 0 }]
+        : [];
+
+      const newRecord: PackingLog = {
+        id: `pack_${Date.now()}`,
+        order_id: target.order?.id || null,
+        order_no: target.order?.order_no || null,
+        sku: target.sku || null,
+        product_name: target.productName || 'หิน Vivida Crystal',
+        customer_name:
+          target.order?.customer_name ||
+          (target.customerIg ? `@${target.customerIg.replace('@', '')}` : 'ลูกค้า IG'),
+        customer_ig: target.customerIg || null,
+        video_url: finalUrl,
+        duration_seconds: finalDuration,
+        packed_at: packedAtIso,
+        packed_items_log: itemsLog,
+        tracking_no: target.trackingNo || null,
+        notes: finalNotes,
+      };
+
+      setLocalPackingRecords((prev) => {
+        const next = [newRecord, ...prev.filter((r) => r.id !== newRecord.id)];
+        try {
+          localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+
+      // Sync Order in Supabase/API and update local orders state
+      if (target.order) {
+        try {
+          const finalTracking = target.trackingNo || target.order.tracking_no || null;
+          const patchPayload: Record<string, any> = {
+            id: target.order.id,
+            order_no: target.order.order_no,
+            status: finalTracking ? 'SHIPPED' : target.order.status,
+            packed_at: packedAtIso,
+            packed_items_log: itemsLog,
+            tracking_no: finalTracking,
+          };
+          if (uploadedCloudUrl) {
+            patchPayload.packing_video_url = uploadedCloudUrl;
+          }
+          if (finalNotes) {
+            patchPayload.notes = finalNotes;
+          }
+          if (shipCostNum > 0) {
+            patchPayload.shipping_cost = shipCostNum;
+          }
+
+          const res = await fetch('/api/orders', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchPayload),
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            const syncedOrder: Order = data?.order || {
+              ...target.order,
+              status: finalTracking ? 'SHIPPED' : target.order.status,
+              packing_video_url: uploadedCloudUrl || target.order.packing_video_url,
+              packed_at: packedAtIso,
+              packed_items_log: itemsLog,
+              tracking_no: finalTracking,
+              notes: finalNotes ?? target.order.notes,
+              shipping_cost: shipCostNum > 0 ? shipCostNum : target.order.shipping_cost,
+            };
+            setOrders((prev) =>
+              prev.map((o) =>
+                o.id === syncedOrder.id || o.order_no === syncedOrder.order_no ? syncedOrder : o
+              )
+            );
+            setSelectedOrder((prev) =>
+              prev && (prev.id === syncedOrder.id || prev.order_no === syncedOrder.order_no)
+                ? syncedOrder
+                : prev
+            );
+          }
+        } catch {
+          // Order sync failed silently; user still has local record & download
+        }
+      }
+    },
+    [showToast]
+  );
+
+  // MediaRecorder Controls
+  const startRecording = useCallback(
+    async (overrideTarget?: typeof activeTargetRef.current) => {
+      if (overrideTarget) {
+        activeTargetRef.current = overrideTarget;
+      }
+
+      let stream = mediaStreamRef.current;
+      if (!stream || stream.getVideoTracks().every((t) => t.readyState === 'ended')) {
+        stream = await startCamera();
+        if (!stream) return;
+      }
+
+      if (recordedVideoUrl && recordedVideoUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(recordedVideoUrl);
+      }
+
+      recordedChunksRef.current = [];
+      recordingDurationRef.current = 0;
+      setRecordingDuration(0);
+      setRecordedVideoUrl(null);
+      setUploadedPublicUrl(null);
+      setUploadError(null);
+
+      try {
+        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+          ? 'video/webm;codecs=vp9'
+          : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : MediaRecorder.isTypeSupported('video/mp4')
+          ? 'video/mp4'
+          : '';
+
+        const options: MediaRecorderOptions = {
+          ...(mimeType ? { mimeType } : {}),
+          videoBitsPerSecond: PACKING_VIDEO_BITRATE,
+          ...(isMicEnabled ? { audioBitsPerSecond: PACKING_AUDIO_BITRATE } : {}),
+        };
+        const recordStream = isMicEnabled
+          ? stream
+          : new MediaStream(stream.getVideoTracks());
+        const recorder = new MediaRecorder(recordStream, options);
+
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            recordedChunksRef.current.push(event.data);
+          }
+        };
+
+        recorder.onstop = () => {
+          const type = recorder.mimeType || 'video/webm';
+          const blob = new Blob(recordedChunksRef.current, { type });
+          setRecordedFileSizeMb(Number((blob.size / (1024 * 1024)).toFixed(2)));
+          const url = URL.createObjectURL(blob);
+          setRecordedVideoUrl(url);
+          setRecordingState('recorded');
+          autoIndexAndSaveRecording(blob, url);
+        };
+
+        recorder.start(1000);
+        mediaRecorderRef.current = recorder;
+        setRecordingState('recording');
+
+        if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = setInterval(() => {
+          setRecordingDuration((prev) => {
+            const next = prev + 1;
+            recordingDurationRef.current = next;
+            return next;
+          });
+        }, 1000);
+      } catch (err: any) {
+        setCameraError(`ไม่สามารถเริ่มบันทึกวิดีโอได้: ${err?.message || ''}`);
+      }
+    },
+    [autoIndexAndSaveRecording, isMicEnabled, recordedVideoUrl, startCamera]
+  );
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Open Order Box & Start Recording
+  const openOrderBoxAndStartRecording = useCallback(
+    (order: Order) => {
+      setSelectedOrder(order);
+      selectedOrderRef.current = order;
+      setSelectedSku('');
+      setTrackingNo(order.tracking_no || '');
+      setShippingCostInput(order.shipping_cost ? String(order.shipping_cost) : '');
+      setPackingNotes(order.notes || '');
+      setTrackingError(null);
+      setPackagingDeducted(false);
+      if (order.channel === 'INSTAGRAM') {
+        setCustomerIg(order.customer_name);
+      } else {
+        setCustomerIg('');
+      }
+
+      const initialCounts: Record<number, number> = {};
+      order.items.forEach((_, idx) => {
+        initialCounts[idx] = 0;
+      });
+      setCheckedLineCounts(initialCounts);
+      checkedLineCountsRef.current = initialCounts;
+      setLineVerifiedTimestamps({});
+      lineVerifiedTimestampsRef.current = {};
+
+      const nextStep: PackingStep =
+        order.items.length === 0 ? 'STEP_3_SEAL_BOX' : 'STEP_2_SCAN_ITEMS';
+      setPackingStep(nextStep);
+      packingStepRef.current = nextStep;
+      playAudioCue('order_open');
+
+      const target = {
+        order,
+        sku: order.items[0]?.sku || null,
+        trackingNo: order.tracking_no || null,
+        customerIg: order.channel === 'INSTAGRAM' ? order.customer_name : null,
+        productName: order.items.map((i) => i.name).join(', '),
+      };
+      activeTargetRef.current = target;
+      startRecording(target);
+
+      const msg = `เปิดบิล ${order.order_no} (${order.customer_name}) เริ่มอัดวิดีโอแล้ว`;
+      setScanFeedback({ tone: 'success', text: msg });
+      showToast(msg);
+    },
+    [playAudioCue, showToast, startRecording]
+  );
+
+  // Quick Pack for Single Stone
+  const openQuickPackForStone = useCallback(
+    (stone: Product) => {
+      setSelectedSku(stone.sku);
+      setSelectedOrder(null);
+      selectedOrderRef.current = null;
+      setCheckedLineCounts({ 0: 1 });
+      checkedLineCountsRef.current = { 0: 1 };
+      setLineVerifiedTimestamps({ 0: 0 });
+      lineVerifiedTimestampsRef.current = { 0: 0 };
+      setPackingStep('STEP_3_SEAL_BOX');
+      packingStepRef.current = 'STEP_3_SEAL_BOX';
+      playAudioCue('order_open');
+
+      const target = {
+        order: null,
+        sku: stone.sku,
+        trackingNo: trackingNo.trim() || null,
+        customerIg: customerIg.trim() || null,
+        productName: stone.name,
+      };
+      activeTargetRef.current = target;
+      startRecording(target);
+
+      const msg = `ตรวจพบหิน ${stone.sku} (${stone.name}) เริ่มอัดวิดีโอแล้ว`;
+      setScanFeedback({ tone: 'success', text: msg });
+      showToast(msg);
+    },
+    [customerIg, playAudioCue, showToast, startRecording, trackingNo]
+  );
+
+  // Auto-open order from URL query (?order_no=INV-...)
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      orders.length === 0 ||
+      selectedOrder ||
+      autoOpenedUrlOrderRef.current
+    ) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const urlOrderNo = params.get('order_no');
+    if (urlOrderNo) {
+      const matched = orders.find(
+        (o) => o.order_no.toLowerCase() === urlOrderNo.trim().toLowerCase()
+      );
+      if (matched) {
+        autoOpenedUrlOrderRef.current = true;
+        openOrderBoxAndStartRecording(matched);
+      }
+    }
+  }, [orders, selectedOrder, openOrderBoxAndStartRecording]);
+
+  // Helper to check if all lines of an order are fully verified
+  const areAllLinesVerified = (order: Order, counts: Record<number, number>): boolean => {
+    if (order.items.length === 0) return true;
+    return order.items.every((item, idx) => (counts[idx] || 0) >= Math.max(1, item.qty || 1));
   };
 
-  const openExtraBoxPicker = (tab: 'STONE_FREEBIE' | 'GIFT_NON_STONE' | 'STAND') => {
-    setExtraPickerTab(tab);
-    setExtraPickerSearch('');
-    setExtraPickerQtys({});
-    setShowExtraBoxPickerModal(true);
+  // Unified Barcode Handler (Called by both Real-Time AR Camera & USB/Manual Input)
+  const handleDecodedBarcode = useCallback(
+    (rawCode: string, hit?: DetectedBarcodeHit) => {
+      const cleanCode = extractCodePayload(rawCode);
+      if (!cleanCode) return;
+
+      const step = packingStepRef.current;
+      const curOrder = selectedOrderRef.current;
+      const allOrders = ordersRef.current;
+      const allProducts = productsRef.current;
+      const now = performance.now();
+
+      const updateArOverlay = (
+        label: string,
+        tone: 'success' | 'warning' | 'error' | 'info'
+      ) => {
+        if (hit) {
+          trackedOverlayRef.current = {
+            code: cleanCode,
+            label,
+            tone,
+            corners: hit.corners,
+            frameWidth: hit.frameWidth,
+            frameHeight: hit.frameHeight,
+            detectedAt: now,
+          };
+        }
+      };
+
+      // STEP 1: Match Order or Single Stone (Never fabricate fake order!)
+      if (step === 'STEP_1_SCAN_ORDER') {
+        const lower = cleanCode.toLowerCase();
+        const matchedOrder = allOrders.find(
+          (o) =>
+            o.status !== 'CANCELLED' &&
+            (o.order_no.toLowerCase() === lower ||
+              (o.tracking_no && o.tracking_no.toLowerCase() === lower) ||
+              o.items.some((i) => i.sku.toLowerCase() === lower))
+        );
+        const matchedProduct = allProducts.find((p) => p.sku.toLowerCase() === lower);
+
+        if (matchedOrder) {
+          updateArOverlay(`✓ ${matchedOrder.order_no} · ${matchedOrder.customer_name}`, 'success');
+          openOrderBoxAndStartRecording(matchedOrder);
+        } else if (matchedProduct) {
+          updateArOverlay(`✓ ${matchedProduct.sku} · ${matchedProduct.name}`, 'success');
+          openQuickPackForStone(matchedProduct);
+        } else {
+          playAudioCue('error');
+          updateArOverlay(`✕ ไม่พบบิลหรือสินค้า: ${cleanCode}`, 'error');
+          const msg = `ไม่พบบิลหรือรหัส "${cleanCode}" ในระบบ กรุณาเลือกบิลจากรายการด้านล่าง`;
+          setScanFeedback({ tone: 'error', text: msg });
+          showToast(msg);
+        }
+        return;
+      }
+
+      // STEP 2: Verify Stone / Freebie / Stand lines (supports duplicate SKUs & qty > 1)
+      if (step === 'STEP_2_SCAN_ITEMS') {
+        if (!curOrder) return;
+        const lower = cleanCode.toLowerCase();
+        const currentCounts = checkedLineCountsRef.current;
+
+        // Find first matching line that still needs more quantity scanned
+        const pendingIdx = curOrder.items.findIndex(
+          (item, idx) =>
+            item.sku.toLowerCase() === lower &&
+            (currentCounts[idx] || 0) < Math.max(1, item.qty || 1)
+        );
+
+        if (pendingIdx !== -1) {
+          const targetItem = curOrder.items[pendingIdx];
+          const neededQty = Math.max(1, targetItem.qty || 1);
+          const nextQty = (currentCounts[pendingIdx] || 0) + 1;
+          const nextCounts = { ...currentCounts, [pendingIdx]: nextQty };
+
+          checkedLineCountsRef.current = nextCounts;
+          setCheckedLineCounts(nextCounts);
+
+          const curSec = recordingDurationRef.current;
+          const nextTs = { ...lineVerifiedTimestampsRef.current, [pendingIdx]: curSec };
+          lineVerifiedTimestampsRef.current = nextTs;
+          setLineVerifiedTimestamps(nextTs);
+
+          playAudioCue('item_verified');
+          const qtyTag = neededQty > 1 ? ` (${nextQty}/${neededQty})` : '';
+          updateArOverlay(`✓ ${targetItem.sku}${qtyTag} · ${targetItem.name}`, 'success');
+          const msg = `ตรวจพบ ${targetItem.name} (${targetItem.sku})${qtyTag} ตอน ${formatTime(curSec)}`;
+          setScanFeedback({ tone: 'success', text: msg });
+          showToast(msg);
+
+          if (areAllLinesVerified(curOrder, nextCounts)) {
+            setTimeout(() => {
+              setPackingStep('STEP_3_SEAL_BOX');
+              packingStepRef.current = 'STEP_3_SEAL_BOX';
+              playAudioCue('all_items_ready');
+              const doneMsg = 'สินค้าและของแถมครบทุกชิ้นแล้ว พร้อมปิดกล่องพัสดุ';
+              setScanFeedback({ tone: 'success', text: doneMsg });
+              showToast(doneMsg);
+            }, 350);
+          }
+          return;
+        }
+
+        // Check if SKU exists in order but already completely scanned
+        const existingItem = curOrder.items.find((item) => item.sku.toLowerCase() === lower);
+        if (existingItem) {
+          updateArOverlay(`สแกนครบแล้ว · ${existingItem.sku}`, 'warning');
+          const msg = `รายการ ${existingItem.sku} สแกนครบจำนวนแล้ว`;
+          setScanFeedback({ tone: 'warning', text: msg });
+          showToast(msg);
+          return;
+        }
+
+        // Wrong item
+        playAudioCue('error');
+        updateArOverlay(`✕ ${cleanCode} ไม่อยู่ในบิลนี้`, 'error');
+        const msg = `รหัส "${cleanCode}" ไม่ตรงกับรายการสินค้าในบิล ${curOrder.order_no}`;
+        setScanFeedback({ tone: 'error', text: msg });
+        showToast(msg);
+        return;
+      }
+
+      // STEP 3: Scan Carrier Tracking Barcode
+      if (step === 'STEP_3_SEAL_BOX' && curOrder) {
+        const lower = cleanCode.toLowerCase();
+        const isInternal =
+          lower === curOrder.order_no.toLowerCase() ||
+          curOrder.items.some((i) => i.sku.toLowerCase() === lower) ||
+          /^(GIFT|STN|PKG|INV|PROP)-/i.test(cleanCode);
+
+        if (!isInternal) {
+          setTrackingNo(cleanCode);
+          setTrackingError(null);
+          playAudioCue('item_verified');
+          updateArOverlay(`เลขพัสดุ: ${cleanCode}`, 'info');
+          const msg = `รับเลขพัสดุขนส่ง ${cleanCode} เรียบร้อย`;
+          setScanFeedback({ tone: 'info', text: msg });
+          showToast(msg);
+        } else {
+          updateArOverlay(`ครบทุกชิ้นแล้ว · ${cleanCode}`, 'warning');
+        }
+      }
+    },
+    [openOrderBoxAndStartRecording, openQuickPackForStone, playAudioCue, showToast]
+  );
+
+  // Real-Time AR Camera Detection & Canvas Overlay Loop (rAF — like /measure)
+  useEffect(() => {
+    if (!isCameraActive || recordingState === 'recorded') {
+      trackedOverlayRef.current = null;
+      return;
+    }
+
+    if (!workCanvasRef.current && typeof document !== 'undefined') {
+      workCanvasRef.current = document.createElement('canvas');
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+
+    const getGuidance = (): string => {
+      if (!autoScanEnabledRef.current) return 'พักการตรวจจับบาร์โค้ดชั่วคราว (ยังอัดคลิปได้ปกติ)';
+      const st = packingStepRef.current;
+      if (st === 'STEP_1_SCAN_ORDER') return 'ส่องบาร์โค้ด หรือ QR ใบปะหน้าพัสดุเพื่อเริ่มแพ็ก';
+      if (st === 'STEP_2_SCAN_ITEMS') return 'ส่องบาร์โค้ดหินหรือของแถมทีละชิ้นหน้ากล้อง';
+      return 'สินค้าครบทุกชิ้นแล้ว · พันบับเบิ้ลและปิดกล่องหน้ากล้อง';
+    };
+
+    const tick = (nowMs: number) => {
+      if (cancelled) return;
+
+      const video = videoPreviewRef.current;
+      const overlay = arOverlayCanvasRef.current;
+      const work = workCanvasRef.current;
+
+      if (video && overlay && video.readyState >= 2 && video.videoWidth > 0) {
+        // 1. Render crisp Retina AR canvas overlay every frame
+        renderBarcodeArOverlay({
+          video,
+          canvas: overlay,
+          tracked: trackedOverlayRef.current,
+          guidanceText: getGuidance(),
+          autoScanEnabled: autoScanEnabledRef.current,
+          prefersReducedMotion: prefersReducedMotionRef.current,
+          nowMs,
+        });
+
+        // 2. Throttled non-overlapping async barcode detection (~130ms)
+        if (
+          autoScanEnabledRef.current &&
+          work &&
+          !detectInFlightRef.current &&
+          nowMs - lastDetectAtRef.current >= 130
+        ) {
+          detectInFlightRef.current = true;
+          lastDetectAtRef.current = nowMs;
+
+          detectBarcodeFrame(video, work, detectorRefs.current)
+            .then((hit) => {
+              if (cancelled || !hit) return;
+              setActiveScanEngine(hit.engine);
+
+              const clean = extractCodePayload(hit.rawValue);
+              const wallNow = Date.now();
+
+              // Keep AR box tracking smoothly while the same code remains in front of camera
+              if (
+                trackedOverlayRef.current &&
+                trackedOverlayRef.current.code === clean
+              ) {
+                trackedOverlayRef.current = {
+                  ...trackedOverlayRef.current,
+                  corners: hit.corners,
+                  frameWidth: hit.frameWidth,
+                  frameHeight: hit.frameHeight,
+                  detectedAt: performance.now(),
+                };
+              }
+
+              // Debounce action trigger for identical code within 1.6s
+              if (
+                clean === lastScannedCodeRef.current &&
+                wallNow - lastScanTimestampRef.current < 1600
+              ) {
+                return;
+              }
+
+              lastScannedCodeRef.current = clean;
+              lastScanTimestampRef.current = wallNow;
+              setLastDetectedCode(clean);
+              handleDecodedBarcode(hit.rawValue, hit);
+            })
+            .catch(() => {
+              // ignore frame errors
+            })
+            .finally(() => {
+              detectInFlightRef.current = false;
+            });
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isCameraActive, recordingState, handleDecodedBarcode]);
+
+  // Manual / USB Laser Scanner Submit
+  const handleManualScanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualScanCode.trim()) return;
+    handleDecodedBarcode(manualScanCode.trim());
+    setManualScanCode('');
   };
 
-  const handleConfirmAddExtraItems = async () => {
-    if (!selectedOrder || selectedExtraSummary.list.length === 0) return;
+  // Manual Toggle / Increment Checklist Item
+  const handleManualToggleLine = (idx: number) => {
+    if (!selectedOrder) return;
+    const item = selectedOrder.items[idx];
+    if (!item) return;
+    const neededQty = Math.max(1, item.qty || 1);
+    const curQty = checkedLineCounts[idx] || 0;
+    const nextQty = curQty >= neededQty ? 0 : curQty + 1;
+
+    const nextCounts = { ...checkedLineCounts, [idx]: nextQty };
+    setCheckedLineCounts(nextCounts);
+    checkedLineCountsRef.current = nextCounts;
+
+    if (nextQty > curQty) {
+      const nextTs = { ...lineVerifiedTimestamps, [idx]: recordingDuration };
+      setLineVerifiedTimestamps(nextTs);
+      lineVerifiedTimestampsRef.current = nextTs;
+      playAudioCue('item_verified');
+    }
+
+    if (areAllLinesVerified(selectedOrder, nextCounts)) {
+      setPackingStep('STEP_3_SEAL_BOX');
+      packingStepRef.current = 'STEP_3_SEAL_BOX';
+      playAudioCue('all_items_ready');
+      showToast('สินค้าครบทุกชิ้นแล้ว พร้อมปิดกล่องพัสดุ');
+    } else if (recordingState !== 'recorded') {
+      setPackingStep('STEP_2_SCAN_ITEMS');
+      packingStepRef.current = 'STEP_2_SCAN_ITEMS';
+    }
+  };
+
+  // Add Extra Freebies / Stands from Visual Mini-Cards
+  const handleConfirmAddExtraItems = async (
+    pickedItems: Array<{ product: Product; qty: number }>
+  ) => {
+    if (!selectedOrder || pickedItems.length === 0) return;
     setIsSavingExtraItems(true);
     try {
-      const appendItems = selectedExtraSummary.list.map(({ product, qty }) => ({
+      const appendItems = pickedItems.map(({ product, qty }) => ({
         product_id: product.id,
         sku: product.sku,
         name: product.name,
+        stone_type: product.stone_type,
         qty,
         unit_price: 0,
         cost_price: Number(product.cost_price) || 0,
+        is_freebie: true,
+        r2_thumbnail_url: product.r2_thumbnail_url || null,
       }));
 
       const res = await fetch('/api/orders', {
@@ -1128,6 +1494,7 @@ export default function PackingPage() {
       if (updatedOrder) {
         const startIdx = (selectedOrder.items || []).length;
         setSelectedOrder(updatedOrder);
+        selectedOrderRef.current = updatedOrder;
         setOrders((prev) =>
           prev.map((o) =>
             o.id === updatedOrder.id || o.order_no === updatedOrder.order_no
@@ -1136,22 +1503,25 @@ export default function PackingPage() {
           )
         );
 
-        // Auto-mark newly added gifts/stands as packed in the active box checklist
-        setCheckedItemSkus((prev) => {
-          const next = { ...prev };
-          for (let i = startIdx; i < (updatedOrder.items || []).length; i++) {
-            next[updatedOrder.items[i].sku] = true;
-          }
-          return next;
-        });
+        // Auto-mark newly added gifts/stands as packed at current timestamp
+        const nextCounts = { ...checkedLineCountsRef.current };
+        const nextTs = { ...lineVerifiedTimestampsRef.current };
+        for (let i = startIdx; i < updatedOrder.items.length; i++) {
+          nextCounts[i] = Math.max(1, updatedOrder.items[i].qty || 1);
+          nextTs[i] = recordingDurationRef.current;
+        }
+        setCheckedLineCounts(nextCounts);
+        checkedLineCountsRef.current = nextCounts;
+        setLineVerifiedTimestamps(nextTs);
+        lineVerifiedTimestampsRef.current = nextTs;
       }
 
-      // Update local stock counts immediately
+      // Immediately update local stock counts
       setProducts((prev) =>
         prev.map((p) => {
-          const picked = selectedExtraSummary.list.find((x) => x.product.id === p.id);
-          if (!picked) return p;
-          const nextQty = Math.max(0, (Number(p.qty_on_hand) || 0) - picked.qty);
+          const hit = pickedItems.find((x) => x.product.id === p.id);
+          if (!hit) return p;
+          const nextQty = Math.max(0, (Number(p.qty_on_hand) || 0) - hit.qty);
           return {
             ...p,
             qty_on_hand: nextQty,
@@ -1160,45 +1530,29 @@ export default function PackingPage() {
         })
       );
 
-      showToast(
-        `🎁 เพิ่มลงกล่อง ${selectedExtraSummary.count} ชิ้นเรียบร้อย (ต้นทุนเพิ่ม +฿${selectedExtraSummary.totalCost.toFixed(2)})`
+      const totalCount = pickedItems.reduce((s, x) => s + x.qty, 0);
+      const totalCost = pickedItems.reduce(
+        (s, x) => s + (Number(x.product.cost_price) || 0) * x.qty,
+        0
       );
-      setShowExtraBoxPickerModal(false);
-      setExtraPickerQtys({});
+      showToast(`เพิ่มลงกล่อง ${totalCount} ชิ้นแล้ว (ต้นทุนเพิ่ม +฿${totalCost.toFixed(2)})`);
     } catch (err: any) {
-      alert(`เพิ่มของแถม/ขาตั้งไม่สำเร็จ: ${err?.message || ''}`);
+      setScanFeedback({
+        tone: 'error',
+        text: `เพิ่มของแถม/ขาตั้งไม่สำเร็จ: ${err?.message || ''}`,
+      });
     } finally {
       setIsSavingExtraItems(false);
     }
   };
 
-  const packagingBoxes = useMemo(() => {
-    return packagingItems.filter((p) => p.stone_type === 'กล่องพัสดุ');
-  }, [packagingItems]);
-
-  const packagingAccessories = useMemo(() => {
-    return packagingItems.filter((p) => p.stone_type !== 'กล่องพัสดุ');
-  }, [packagingItems]);
-
-  // Default 1 thank-you card (PKG-CARD-001) when packaging items load
-  useEffect(() => {
-    const card = packagingItems.find((p) => p.sku === 'PKG-CARD-001' && (p.qty_on_hand || 0) > 0);
-    if (card) {
-      setSelectedPackagingQtys((prev) =>
-        Object.keys(prev).length === 0 ? { [card.id]: 1 } : prev
-      );
-    }
-  }, [packagingItems]);
-
+  // Packaging Supplies Selection & Deduction
   const adjustPackagingQty = (productId: string, delta: number) => {
     setSelectedPackagingQtys((prev) => {
       const nextVal = Math.max(0, (prev[productId] || 0) + delta);
       const next = { ...prev };
-      if (nextVal === 0) {
-        delete next[productId];
-      } else {
-        next[productId] = nextVal;
-      }
+      if (nextVal === 0) delete next[productId];
+      else next[productId] = nextVal;
       return next;
     });
   };
@@ -1234,9 +1588,8 @@ export default function PackingPage() {
     return { count, totalCost, list };
   }, [selectedPackagingQtys, packagingItems]);
 
-  const deductSelectedPackaging = async () => {
-    if (packagingDeducted || selectedPackagingSummary.list.length === 0) return;
-    setPackagingDeducted(true);
+  const deductSelectedPackaging = async (): Promise<boolean> => {
+    if (packagingDeducted || selectedPackagingSummary.list.length === 0) return true;
     try {
       const res = await fetch('/api/packaging/deduct', {
         method: 'POST',
@@ -1246,44 +1599,50 @@ export default function PackingPage() {
           items: selectedPackagingSummary.list,
         }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          deducted?: PackagingDeductItem[];
-          totalPackagingCost?: number;
-        };
-        const deducted = data.deducted;
-        if (Array.isArray(deducted) && deducted.length > 0) {
-          setProducts((prev) =>
-            prev.map((p) => {
-              const hit = deducted.find((d) => d.productId === p.id);
-              return hit
-                ? {
-                    ...p,
-                    qty_on_hand: hit.newQty,
-                    status: hit.newQty === 0 ? 'SOLD' : 'AVAILABLE',
-                  }
-                : p;
-            })
-          );
-          showToast(
-            `📦 ตัดสต็อกแพ็คเกจจิ้ง ${deducted.length} รายการ (฿${data.totalPackagingCost ?? 0}) เรียบร้อย!`
-          );
-        }
+      if (!res.ok) {
+        showToast('ตัดสต็อกแพ็คเกจจิ้งไม่สำเร็จ กรุณาลองกดใหม่อีกครั้ง');
+        return false;
       }
-    } catch (err) {
-      console.warn('Packaging deduction error:', err);
+      const data = (await res.json()) as {
+        deducted?: PackagingDeductItem[];
+        totalPackagingCost?: number;
+      };
+      setPackagingDeducted(true);
+      const deducted = data.deducted;
+      if (Array.isArray(deducted) && deducted.length > 0) {
+        setProducts((prev) =>
+          prev.map((p) => {
+            const hit = deducted.find((d) => d.productId === p.id);
+            return hit
+              ? {
+                  ...p,
+                  qty_on_hand: hit.newQty,
+                  status: hit.newQty === 0 ? 'SOLD' : 'AVAILABLE',
+                }
+              : p;
+          })
+        );
+      }
+      return true;
+    } catch {
+      showToast('เครือข่ายขัดข้อง ไม่สามารถตัดสต็อกแพ็คเกจจิ้งได้');
+      return false;
     }
   };
 
   // Finish Box & Seal
   const handleConfirmSealBox = async () => {
-    stopRecording();
+    if (isSealing || recordingState === 'recorded') return;
+    setIsSealing(true);
     playAudioCue('box_sealed');
     await deductSelectedPackaging();
-    showToast('🎉 ยืนยันปิดกล่องพัสดุเสร็จสิ้น! วิดีโอและสต็อกแพ็คเกจจิ้งถูกบันทึกเรียบร้อย');
+    const stopped = stopRecording();
+    if (!stopped) {
+      setIsSealing(false);
+    }
   };
 
-  // Save or update tracking number on the active order at any time
+  // Save Tracking No & Actual Shipping Cost (Inline Validation — No alert())
   const handleSaveTrackingToOrder = async () => {
     if (!selectedOrder) return;
     const cleanTrack = trackingNo.trim() || null;
@@ -1293,12 +1652,13 @@ export default function PackingPage() {
         products.some((p) => p.sku.toUpperCase() === upper) ||
         /^(GIFT|STN|PKG|INV|PROP)-/i.test(upper);
       if (isInternalSku) {
-        alert(
-          `"${cleanTrack}" เป็นรหัสสินค้า/รหัสบิลภายในร้าน ไม่ใช่เลขพัสดุขนส่ง\nกรุณากรอกเลขพัสดุจากบริษัทขนส่ง (เช่น Flash, Kerry, ไปรษณีย์)`
+        setTrackingError(
+          `"${cleanTrack}" เป็นรหัสสินค้าหรือเลขบิลภายในร้าน กรุณากรอกเลขพัสดุจากบริษัทขนส่ง`
         );
         return;
       }
     }
+    setTrackingError(null);
     setIsSavingTracking(true);
     try {
       const shipCostNum = Math.max(0, parseFloat(shippingCostInput) || 0);
@@ -1310,251 +1670,253 @@ export default function PackingPage() {
           order_no: selectedOrder.order_no,
           tracking_no: cleanTrack,
           shipping_cost: shipCostNum,
+          notes: packingNotes.trim() || selectedOrder.notes || null,
           status: cleanTrack ? 'SHIPPED' : selectedOrder.status,
         }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        const updatedOrd: Order | undefined = data?.order;
-        setSelectedOrder((prev) =>
-          updatedOrd ||
-          (prev
-            ? {
-                ...prev,
+      if (!res.ok) {
+        setTrackingError('ไม่สามารถบันทึกเลขพัสดุได้ กรุณาลองใหม่อีกครั้ง');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      const updatedOrd: Order | undefined = data?.order;
+      setSelectedOrder((prev) =>
+        updatedOrd ||
+        (prev
+          ? {
+              ...prev,
+              tracking_no: cleanTrack,
+              shipping_cost: shipCostNum,
+              status: cleanTrack ? 'SHIPPED' : prev.status,
+            }
+          : null)
+      );
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === selectedOrder.id || o.order_no === selectedOrder.order_no
+            ? updatedOrd || {
+                ...o,
                 tracking_no: cleanTrack,
                 shipping_cost: shipCostNum,
-                status: cleanTrack ? 'SHIPPED' : prev.status,
+                status: cleanTrack ? 'SHIPPED' : o.status,
               }
-            : null)
-        );
-        setOrders((prev) =>
-          prev.map((o) =>
-            o.id === selectedOrder.id || o.order_no === selectedOrder.order_no
-              ? updatedOrd || {
-                  ...o,
-                  tracking_no: cleanTrack,
-                  shipping_cost: shipCostNum,
-                  status: cleanTrack ? 'SHIPPED' : o.status,
-                }
-              : o
-          )
-        );
-        showToast(
-          cleanTrack
-            ? `🚚 บันทึกเลขพัสดุ ${cleanTrack}${shipCostNum > 0 ? ` (ค่าส่ง ฿${shipCostNum})` : ''} เรียบร้อย!`
-            : 'บันทึกค่าส่ง/ล้างเลขพัสดุเรียบร้อย'
-        );
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('⚠️ ไม่สามารถอัปเดตเลขพัสดุได้');
+            : o
+        )
+      );
+      showToast(
+        cleanTrack
+          ? `บันทึกเลขพัสดุ ${cleanTrack}${shipCostNum > 0 ? ` (ค่าส่ง ฿${shipCostNum})` : ''} เรียบร้อย`
+          : 'บันทึกค่าส่งและหมายเหตุเรียบร้อย'
+      );
+    } catch {
+      setTrackingError('เกิดข้อผิดพลาดในการเชื่อมต่อ ไม่สามารถบันทึกเลขพัสดุได้');
     } finally {
       setIsSavingTracking(false);
     }
   };
 
-  // Reset for next parcel
+  // Reset for Next Parcel
   const handleReadyForNextParcel = () => {
+    if (isUploading) return;
+    if (recordedVideoUrl && recordedVideoUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(recordedVideoUrl);
+    }
     setPackingStep('STEP_1_SCAN_ORDER');
+    packingStepRef.current = 'STEP_1_SCAN_ORDER';
     setSelectedOrder(null);
+    selectedOrderRef.current = null;
     setSelectedSku('');
     setTrackingNo('');
     setShippingCostInput('');
-    setCheckedItemSkus({});
-    setItemVerifiedTimestamps({});
-    setRecordedBlob(null);
+    setCustomerIg('');
+    setPackingNotes('');
+    setTrackingError(null);
+    setScanFeedback(null);
+    setCheckedLineCounts({});
+    checkedLineCountsRef.current = {};
+    setLineVerifiedTimestamps({});
+    lineVerifiedTimestampsRef.current = {};
     setRecordedVideoUrl(null);
+    setRecordedFileSizeMb(null);
     setUploadedPublicUrl(null);
+    setUploadError(null);
     setRecordingState('idle');
     setRecordingDuration(0);
+    recordingDurationRef.current = 0;
     recordedChunksRef.current = [];
     setPackagingDeducted(false);
-    const card = packagingItems.find((p) => p.sku === 'PKG-CARD-001' && (p.qty_on_hand || 0) > 0);
+    setLastDetectedCode(null);
+    lastScannedCodeRef.current = '';
+    lastScanTimestampRef.current = 0;
+    trackedOverlayRef.current = null;
+
+    const card = packagingItems.find(
+      (p) => p.sku === 'PKG-CARD-001' && (p.qty_on_hand || 0) > 0
+    );
     setSelectedPackagingQtys(card ? { [card.id]: 1 } : {});
-    showToast('📦 พร้อมแพ็กกล่องถัดไป: นำใบปะหน้าพัสดุมาส่องกล้องได้เลยครับ');
+    showToast('พร้อมแพ็กกล่องถัดไป นำใบปะหน้าพัสดุมาส่องกล้องได้เลย');
   };
 
-  // Auto-Index & Save Record
-  const autoIndexAndSaveRecording = async (
-    blob: Blob,
-    localUrl: string,
-    target: typeof activeTargetRef.current
-  ) => {
-    setIsUploading(true);
-    let finalUrl = localUrl;
-
-    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    const contentType = blob.type || (ext === 'mp4' ? 'video/mp4' : 'video/webm');
-    const cleanTrack = target.trackingNo ? target.trackingNo.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-    const cleanOrder = target.order?.order_no ? target.order.order_no.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-    const cleanSku = target.sku ? target.sku.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-
-    const fileName = `PACK_${cleanTrack ? cleanTrack + '_' : ''}${cleanOrder ? cleanOrder + '_' : ''}${cleanSku ? cleanSku + '_' : ''}${Date.now()}.${ext}`;
-    let uploadedCloudUrl: string | null = null;
-
-    try {
-      // 1. Prefer direct presigned R2 upload (bypasses Vercel 4.5MB body limit for videos!)
-      const preRes = await fetch('/api/upload-presigned', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName,
-          folder: 'packing',
-          sku: cleanSku || undefined,
-          contentType,
-        }),
-      });
-
-      if (preRes.ok) {
-        const { uploadUrl, publicUrl } = await preRes.json();
-        if (uploadUrl && publicUrl) {
-          const putRes = await fetch(uploadUrl, {
-            method: 'PUT',
-            headers: { 'Content-Type': contentType },
-            body: blob,
-          });
-          if (putRes.ok) {
-            uploadedCloudUrl = publicUrl;
-          }
-        }
-      }
-
-      // 2. Fallback to /api/upload only for small clips (<4MB) if presigned failed
-      if (!uploadedCloudUrl && blob.size < 4 * 1024 * 1024) {
-        const formData = new FormData();
-        formData.append('file', blob, fileName);
-        formData.append('folder', 'packing');
-        if (cleanSku) formData.append('sku', cleanSku);
-
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.url && data.url.startsWith('http')) {
-            uploadedCloudUrl = data.url;
-          }
-        }
-      }
-
-      if (uploadedCloudUrl) {
-        finalUrl = uploadedCloudUrl;
-        showToast('☁️ อัปโหลดคลิปแพ็กของขึ้น Cloudflare R2 สำเร็จ!');
-      } else {
-        showToast('⚠️ อัปโหลดคลิปขึ้นคลาวด์ไม่สำเร็จ กรุณากดดาวน์โหลดคลิปเก็บไว้');
-      }
-    } catch (e) {
-      console.warn('Video upload error:', e);
-      showToast('⚠️ อัปโหลดคลิปขึ้นคลาวด์ไม่สำเร็จ กรุณากดดาวน์โหลดคลิปเก็บไว้');
-    } finally {
-      setIsUploading(false);
+  // Delete Packing Record (Also frees real storage on Cloudflare R2 + clears order link)
+  const handleDeletePackingRecord = async (rec: PackingLog) => {
+    if (!confirm(`ยืนยันลบคลิปแพ็คของ ${rec.order_no || rec.sku || 'รายการนี้'} (รวมถึงไฟล์บนคลาวด์)?`)) {
+      return;
     }
 
-    setUploadedPublicUrl(uploadedCloudUrl);
-
-    const packedAtIso = new Date().toISOString();
-    const itemsLog: PackedItemLogEntry[] = target.order
-      ? target.order.items.map((it) => ({
-          sku: it.sku,
-          name: it.name,
-          verified_at_second: itemVerifiedTimestamps[it.sku] ?? 0,
-        }))
-      : target.sku
-      ? [{ sku: target.sku, name: target.productName || undefined, verified_at_second: 0 }]
-      : [];
-
-    // Save Indexed Record
-    const newRecord: PackingLog = {
-      id: `pack_${Date.now()}`,
-      order_id: target.order?.id || null,
-      order_no: target.order?.order_no || null,
-      sku: target.sku || null,
-      product_name: target.productName || 'หิน Vivida Crystal',
-      customer_name: target.order?.customer_name || (target.customerIg ? `@${target.customerIg.replace('@', '')}` : 'ลูกค้า IG'),
-      customer_ig: target.customerIg || null,
-      video_url: finalUrl,
-      duration_seconds: recordingDuration,
-      packed_at: packedAtIso,
-      packed_items_log: itemsLog,
-      tracking_no: target.trackingNo || null,
-      notes: packingNotes || null,
-    };
-
-    setPackingRecords((prev) => {
-      const next = [newRecord, ...prev];
-      localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
-      return next;
-    });
-
-    // Automatically update Order in Supabase/API (Attach Packing Video, Timestamps, and Tracking if provided)
-    if (target.order) {
+    // 1. Delete actual video object from Cloudflare R2 to reclaim free storage quota
+    if (rec.video_url && rec.video_url.startsWith('http')) {
       try {
-        const finalTracking = target.trackingNo || target.order.tracking_no || null;
+        await fetch('/api/packing/video', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoUrl: rec.video_url }),
+        });
+      } catch {
+        // continue cleaning order link & local list
+      }
+    }
+
+    // 2. Clear packing_video_url on the Supabase order record
+    if (rec.id.startsWith('cloud_') && (rec.order_id || rec.order_no)) {
+      try {
         await fetch('/api/orders', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            id: target.order.id,
-            order_no: target.order.order_no,
-            status: finalTracking ? 'SHIPPED' : target.order.status,
-            packing_video_url: uploadedCloudUrl || undefined,
-            packed_at: packedAtIso,
-            packed_items_log: itemsLog,
-            tracking_no: finalTracking,
+            id: rec.order_id,
+            order_no: rec.order_no,
+            packing_video_url: null,
           }),
         });
-      } catch (err) {
-        console.warn('Order sync error:', err);
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === rec.order_id || o.order_no === rec.order_no
+              ? { ...o, packing_video_url: null }
+              : o
+          )
+        );
+      } catch {
+        // ignore
       }
     }
+
+    setLocalPackingRecords((prev) => {
+      const next = prev.filter(
+        (r) => r.id !== rec.id && (!rec.order_no || r.order_no !== rec.order_no)
+      );
+      try {
+        localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    showToast('ลบคลิปและคืนพื้นที่คลาวด์ R2 เรียบร้อยแล้ว');
   };
 
-  // Download local video file (.webm / .mp4)
+  // Download Recorded Video
   const handleDownloadVideo = () => {
     if (!recordedVideoUrl) return;
     const a = document.createElement('a');
     a.href = recordedVideoUrl;
     const cleanTrack = trackingNo ? trackingNo.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-    const cleanOrder = selectedOrder?.order_no ? selectedOrder.order_no.replace(/[^a-zA-Z0-9_-]/g, '') : '';
-    a.download = `PACK_${cleanTrack ? cleanTrack + '_' : ''}${cleanOrder ? cleanOrder + '_' : ''}${Date.now()}.webm`;
+    const cleanOrder = selectedOrder?.order_no
+      ? selectedOrder.order_no.replace(/[^a-zA-Z0-9_-]/g, '')
+      : '';
+    a.download = `PACK_${cleanTrack ? `${cleanTrack}_` : ''}${cleanOrder ? `${cleanOrder}_` : ''}${Date.now()}.webm`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    showToast('📥 ดาวน์โหลดคลิปวิดีโอลงเครื่องแล้ว');
+    showToast('ดาวน์โหลดคลิปวิดีโอลงเครื่องแล้ว');
   };
 
-  // Generate IG Message
+  // Copy Customer IG Message (Never leak dead blob: URLs!)
   const handleCopyIgMessage = (rec?: PackingLog) => {
-    const custName = rec?.customer_name || selectedOrder?.customer_name || (customerIg ? `@${customerIg.replace('@', '')}` : 'คุณลูกค้า');
-    const stoneNames = rec?.product_name || (selectedOrder ? selectedOrder.items.map((i) => `${i.name} (${i.sku})`).join(', ') : selectedSku || 'น้องหิน');
-    const videoLink = rec?.video_url || uploadedPublicUrl || recordedVideoUrl || '(แนบคลิปส่งในแชท)';
-    const trackCode = rec?.tracking_no || trackingNo;
-    const trackStr = trackCode ? `🚚 เลขพัสดุ Tracking: ${trackCode}\n` : '';
+    const custName =
+      rec?.customer_name ||
+      selectedOrder?.customer_name ||
+      (customerIg ? `@${customerIg.replace('@', '')}` : 'คุณลูกค้า');
+    const stoneNames =
+      rec?.product_name ||
+      (selectedOrder
+        ? selectedOrder.items.map((i) => `${i.name} (${i.sku})`).join(', ')
+        : selectedSku || 'น้องหิน');
+    const candidateUrl = rec?.video_url || uploadedPublicUrl || '';
+    const safeVideoLink =
+      candidateUrl && candidateUrl.startsWith('http')
+        ? candidateUrl
+        : '(แนบคลิปส่งในแชท)';
+    const trackCode = rec?.tracking_no || trackingNo.trim();
+    const trackStr = trackCode ? `เลขพัสดุ Tracking: ${trackCode}\n` : '';
 
-    const text = `สวัสดีค่ะคุณ ${custName} 📦✨
+    const text = `สวัสดีค่ะคุณ ${custName}
 ทางร้าน Vivida Crystal แพ็กน้อง ${stoneNames} ให้เรียบร้อยแล้วนะคะ
-ห่อบับเบิ้ลกันกระแทกอย่างหนาแน่นและตรวจเช็คสภาพความสมบูรณ์ก่อนลงกล่องเรียบร้อยค่ะ 🥰
+ห่อบับเบิ้ลกันกระแทกอย่างหนาแน่นและตรวจเช็คความสมบูรณ์ก่อนลงกล่องเรียบร้อยค่ะ
 
-🎥 คลิปวิดีโอตอนแพ็ก: ${videoLink}
+คลิปวิดีโอตอนแพ็ก: ${safeVideoLink}
 ${trackStr}
-ขอบคุณที่อุดหนุนและรับน้องไปดูแลนะคะ ขอให้น้องนำพาพลังงานดีๆ และความสุขมาให้ค่ะ 🙏💎💖`;
+ขอบคุณที่อุดหนุนและรับน้องไปดูแลนะคะ ขอให้น้องนำพาพลังงานดีๆ และความสุขมาให้ค่ะ`;
 
     navigator.clipboard.writeText(text);
-    showToast('📋 คัดลอกข้อความส่งลูกค้า IG เรียบร้อยแล้ว!');
+    showToast('คัดลอกข้อความส่งลูกค้า IG เรียบร้อยแล้ว');
   };
 
-  // Format Duration seconds to MM:SS
-  const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-    const s = (secs % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
+  // Toggle Camera Facing / Device
+  const toggleCameraFacing = () => {
+    const next = cameraFacing === 'user' ? 'environment' : 'user';
+    setCameraFacing(next);
+    setSelectedDeviceId('auto');
+    if (isCameraActive) startCamera(next, 'auto');
   };
 
-  // Progress computation
-  const totalItemsCount = selectedOrder ? selectedOrder.items.length : 1;
-  const verifiedItemsCount = Object.values(checkedItemSkus).filter(Boolean).length;
-  const isAllItemsVerified = verifiedItemsCount >= totalItemsCount;
+  const handleSelectDevice = (deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(LS_CAMERA_DEVICE_ID, deviceId);
+    }
+    startCamera(cameraFacing, deviceId);
+  };
+
+  // Progress Computation (Quantity-Aware)
+  const totalPiecesCount = useMemo(() => {
+    if (!selectedOrder) return selectedSku ? 1 : 0;
+    return selectedOrder.items.reduce((sum, it) => sum + Math.max(1, it.qty || 1), 0);
+  }, [selectedOrder, selectedSku]);
+
+  const verifiedPiecesCount = useMemo(() => {
+    if (!selectedOrder) return selectedSku ? 1 : 0;
+    return selectedOrder.items.reduce((sum, it, idx) => {
+      const needed = Math.max(1, it.qty || 1);
+      return sum + Math.min(needed, checkedLineCounts[idx] || 0);
+    }, 0);
+  }, [selectedOrder, selectedSku, checkedLineCounts]);
+
+  const isAllItemsVerified =
+    totalPiecesCount > 0 && verifiedPiecesCount >= totalPiecesCount;
+
+  // Step 1 Quick Order Picker (Unpacked active orders sorted first)
+  const packableOrders = useMemo(() => {
+    const active = orders.filter(
+      (o) => o.status !== 'OPEN_BOX' && o.status !== 'CANCELLED'
+    );
+    const q = orderSearchQuery.trim().toLowerCase();
+    const filtered = q
+      ? active.filter(
+          (o) =>
+            o.order_no.toLowerCase().includes(q) ||
+            o.customer_name.toLowerCase().includes(q) ||
+            (o.tracking_no || '').toLowerCase().includes(q) ||
+            o.items.some((i) => i.sku.toLowerCase().includes(q) || i.name.toLowerCase().includes(q))
+        )
+      : active;
+
+    return [...filtered].sort((a, b) => {
+      const aPacked = Boolean(a.packing_video_url || a.status === 'SHIPPED') ? 1 : 0;
+      const bPacked = Boolean(b.packing_video_url || b.status === 'SHIPPED') ? 1 : 0;
+      if (aPacked !== bPacked) return aPacked - bPacked;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+  }, [orders, orderSearchQuery]);
 
   // Filtered History
   const filteredPackingRecords = useMemo(() => {
@@ -1570,173 +1932,267 @@ ${trackStr}
     );
   }, [packingRecords, searchHistoryQuery]);
 
+  // Header live status pill
+  const headerStatus = useMemo(() => {
+    if (recordingState === 'recording') {
+      return {
+        dot: 'bg-rose-500 animate-pulse',
+        text: `กำลังบันทึก ${formatTime(recordingDuration)}`,
+        tone: 'border-rose-200 bg-rose-50 text-rose-800',
+      };
+    }
+    if (isUploading) {
+      return {
+        dot: 'bg-amber-500 animate-pulse',
+        text: 'กำลังอัปโหลดคลิปขึ้น R2...',
+        tone: 'border-amber-200 bg-amber-50 text-amber-800',
+      };
+    }
+    if (cameraError) {
+      return {
+        dot: 'bg-rose-500',
+        text: 'กล้องมีปัญหา',
+        tone: 'border-rose-200 bg-rose-50 text-rose-700',
+      };
+    }
+    if (senderStatus === 'connected' || senderStatus === 'waiting' || senderStatus === 'connecting') {
+      return {
+        dot: senderStatus === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500 animate-pulse',
+        text: senderStatus === 'connected' ? 'กำลังส่งภาพสดขึ้น Mac' : 'รอ Mac รับสัญญาณ...',
+        tone:
+          senderStatus === 'connected'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            : 'border-amber-200 bg-amber-50 text-amber-800',
+      };
+    }
+    if (receiverStatus === 'waiting' || receiverStatus === 'connecting') {
+      return {
+        dot: 'bg-amber-500 animate-pulse',
+        text: 'รอสัญญาณกล้องมือถือ...',
+        tone: 'border-amber-200 bg-amber-50 text-amber-800',
+      };
+    }
+    if (isRemoteCameraActive) {
+      return {
+        dot: 'bg-emerald-500',
+        text: 'รับภาพสดจากมือถือแล้ว',
+        tone: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+      };
+    }
+    if (isCameraActive) {
+      return {
+        dot: 'bg-emerald-500',
+        text: autoScanEnabled ? 'AR สแกนพร้อมทำงาน' : 'กล้องเปิด (พักสแกน)',
+        tone: 'border-zinc-200 bg-white text-zinc-700',
+      };
+    }
+    return {
+      dot: 'bg-zinc-400',
+      text: 'ยังไม่เปิดกล้อง',
+      tone: 'border-zinc-200 bg-white text-zinc-500',
+    };
+  }, [
+    autoScanEnabled,
+    cameraError,
+    isCameraActive,
+    isRemoteCameraActive,
+    isUploading,
+    receiverStatus,
+    recordingDuration,
+    recordingState,
+    senderStatus,
+  ]);
+
   return (
     <div className="min-h-screen bg-[#fafafa] flex flex-col md:pl-64 pb-24 md:pb-16 text-zinc-800 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
       <Navbar />
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5">
-          <div className="space-y-6">
-            {/* Minimal Header */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-zinc-200">
-              <div>
-                <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
-                  สแกนแพ็คของ &amp; อัดวิดีโอ
-                </h1>
-                <p className="text-xs sm:text-sm text-zinc-500 mt-1">
-                  สแกนบาร์โค้ดเช็กสินค้าลงกล่อง พร้อมบันทึกคลิปแนบบิล
-                </p>
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-zinc-700 border border-zinc-200 text-xs font-medium shrink-0">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span>กล้องพร้อมทำงาน</span>
+      <main className="flex-1 max-w-7xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-6">
+        {/* Header Bar */}
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-zinc-200">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+              บันทึกแพ็คของ &amp; สแกนบาร์โค้ด AR
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-500 mt-1">
+              ตรวจจับบาร์โค้ดแบบเรียลไทม์บนหน้ากล้อง เช็กสินค้าลงกล่อง พร้อมบันทึกวิดีโอขึ้นคลาวด์แนบบิล
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setAutoScanEnabled((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition ${
+                autoScanEnabled
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-400'
+              }`}
+              title="เปิดหรือพักการตรวจจับบาร์โค้ดด้วยกล้อง"
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span>{autoScanEnabled ? 'AR สแกนอัตโนมัติ' : 'พักสแกน AR'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              aria-label={soundEnabled ? 'ปิดเสียงสัญญาณ Beep' : 'เปิดเสียงสัญญาณ Beep'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition ${
+                soundEnabled
+                  ? 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-400'
+                  : 'bg-zinc-100 text-zinc-400 border-zinc-200'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{soundEnabled ? 'เสียงเปิด' : 'เสียงปิด'}</span>
+            </button>
+
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium tabular-nums ${headerStatus.tone}`}
+            >
+              <span className={`w-2 h-2 rounded-full ${headerStatus.dot}`} />
+              <span>{headerStatus.text}</span>
+            </span>
+          </div>
+        </header>
+
+        {/* 3-Step Workflow Rail */}
+        <section
+          aria-label="ขั้นตอนการแพ็คของ"
+          className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+        >
+          <div
+            className={`px-4 py-3 rounded-2xl border transition flex items-center gap-3 ${
+              packingStep === 'STEP_1_SCAN_ORDER'
+                ? 'bg-zinc-900 text-white border-zinc-900'
+                : selectedOrder || selectedSku
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : 'bg-white text-zinc-500 border-zinc-200'
+            }`}
+          >
+            <div
+              className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 tabular-nums ${
+                packingStep === 'STEP_1_SCAN_ORDER'
+                  ? 'bg-white text-zinc-900'
+                  : selectedOrder || selectedSku
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-zinc-100 text-zinc-500'
+              }`}
+            >
+              {selectedOrder || selectedSku ? <Check className="w-4 h-4 stroke-[2.5]" /> : '1'}
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-medium block opacity-75">สแกนใบปะหน้า</span>
+              <span className="text-xs sm:text-sm font-semibold truncate block">
+                {selectedOrder
+                  ? `บิล ${selectedOrder.order_no}`
+                  : selectedSku
+                  ? `แพ็กด่วน ${selectedSku}`
+                  : 'ส่อง QR / บาร์โค้ด หรือเลือกบิล'}
               </span>
             </div>
+          </div>
 
-            {/* Stepper Bar */}
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200 space-y-4">
-              <div className="hidden">
-                <div>
-                  <h1 />
-                </div>
-                <div>
-
-                  <button
-                    type="button"
-                    onClick={() => setSoundEnabled(!soundEnabled)}
-                    className={`p-2 rounded-xl border transition ${
-                      soundEnabled ? 'border-purple-200 bg-purple-50 text-purple-700' : 'border-slate-200 text-slate-400'
-                    }`}
-                    title={soundEnabled ? 'เปิดเสียงสัญญาณ Beep' : 'ปิดเสียงสัญญาณ'}
-                  >
-                    {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Stepper Pills */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div
-                  className={`p-3.5 rounded-2xl border transition flex items-center gap-3 ${
-                    packingStep === 'STEP_1_SCAN_ORDER'
-                      ? 'bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-600/20'
-                      : selectedOrder
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-slate-50 text-slate-400 border-slate-200'
-                  }`}
-                >
-                  <div
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                      packingStep === 'STEP_1_SCAN_ORDER'
-                        ? 'bg-white text-purple-700'
-                        : selectedOrder
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {selectedOrder ? <Check className="w-4 h-4 stroke-[3]" /> : '1'}
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-bold block uppercase tracking-wider opacity-80">ขั้นตอนที่ 1</span>
-                    <span className="text-xs sm:text-sm font-black truncate block">
-                      {selectedOrder ? `กำลังแพ็กบิล: ${selectedOrder.order_no}` : 'สแกนใบปะหน้าเริ่มแพ็ก'}
-                    </span>
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3.5 rounded-2xl border transition flex items-center gap-3 ${
-                    packingStep === 'STEP_2_SCAN_ITEMS'
-                      ? 'bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-600/20'
-                      : isAllItemsVerified && selectedOrder
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-slate-50 text-slate-400 border-slate-200'
-                  }`}
-                >
-                  <div
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                      packingStep === 'STEP_2_SCAN_ITEMS'
-                        ? 'bg-white text-purple-700'
-                        : isAllItemsVerified && selectedOrder
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {isAllItemsVerified && selectedOrder ? <Check className="w-4 h-4 stroke-[3]" /> : '2'}
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-bold block uppercase tracking-wider opacity-80">ขั้นตอนที่ 2</span>
-                    <span className="text-xs sm:text-sm font-black truncate block">
-                      สแกนตรวจหินลงกล่อง ({verifiedItemsCount}/{totalItemsCount})
-                    </span>
-                  </div>
-                </div>
-
-                <div
-                  className={`p-3.5 rounded-2xl border transition flex items-center gap-3 ${
-                    packingStep === 'STEP_3_SEAL_BOX'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/25'
-                      : recordingState === 'recorded'
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-slate-50 text-slate-400 border-slate-200'
-                  }`}
-                >
-                  <div
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                      packingStep === 'STEP_3_SEAL_BOX'
-                        ? 'bg-white text-emerald-700'
-                        : recordingState === 'recorded'
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {recordingState === 'recorded' ? <Check className="w-4 h-4 stroke-[3]" /> : '3'}
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[11px] font-bold block uppercase tracking-wider opacity-80">ขั้นตอนที่ 3</span>
-                    <span className="text-xs sm:text-sm font-black truncate block">
-                      ปิดกล่อง & สิ้นสุดการแพ็ก
-                    </span>
-                  </div>
-                </div>
-              </div>
+          <div
+            className={`px-4 py-3 rounded-2xl border transition flex items-center gap-3 ${
+              packingStep === 'STEP_2_SCAN_ITEMS'
+                ? 'bg-zinc-900 text-white border-zinc-900'
+                : isAllItemsVerified && (selectedOrder || selectedSku)
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : 'bg-white text-zinc-500 border-zinc-200'
+            }`}
+          >
+            <div
+              className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 tabular-nums ${
+                packingStep === 'STEP_2_SCAN_ITEMS'
+                  ? 'bg-white text-zinc-900'
+                  : isAllItemsVerified && (selectedOrder || selectedSku)
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-zinc-100 text-zinc-500'
+              }`}
+            >
+              {isAllItemsVerified && (selectedOrder || selectedSku) ? (
+                <Check className="w-4 h-4 stroke-[2.5]" />
+              ) : (
+                '2'
+              )}
             </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-medium block opacity-75">ตรวจสินค้าลงกล่อง</span>
+              <span className="text-xs sm:text-sm font-semibold truncate block tabular-nums">
+                ตรวจแล้ว {verifiedPiecesCount} / {totalPiecesCount} ชิ้น
+              </span>
+            </div>
+          </div>
 
-            {/* Studio Main Viewfinder & Checklist */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT: CAMERA VIEWFINDER WITH RETICLE SCANNER (7 or 8 Cols) */}
-          <div className="lg:col-span-7 xl:col-span-8 bg-white rounded-3xl border border-slate-200 shadow-sm p-4 sm:p-6 space-y-4">
-            {/* Viewfinder Header Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
+          <div
+            className={`px-4 py-3 rounded-2xl border transition flex items-center gap-3 ${
+              recordingState === 'recorded'
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                : packingStep === 'STEP_3_SEAL_BOX'
+                ? 'bg-emerald-600 text-white border-emerald-600'
+                : 'bg-white text-zinc-500 border-zinc-200'
+            }`}
+          >
+            <div
+              className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 tabular-nums ${
+                recordingState === 'recorded'
+                  ? 'bg-emerald-600 text-white'
+                  : packingStep === 'STEP_3_SEAL_BOX'
+                  ? 'bg-white text-emerald-700'
+                  : 'bg-zinc-100 text-zinc-500'
+              }`}
+            >
+              {recordingState === 'recorded' ? <Check className="w-4 h-4 stroke-[2.5]" /> : '3'}
+            </div>
+            <div className="min-w-0">
+              <span className="text-[11px] font-medium block opacity-75">ปิดกล่อง &amp; อัปโหลด</span>
+              <span className="text-xs sm:text-sm font-semibold truncate block">
+                {recordingState === 'recorded'
+                  ? isUploading
+                    ? 'กำลังอัปโหลดขึ้นคลาวด์...'
+                    : 'บันทึกคลิปเสร็จสิ้น'
+                  : 'ยืนยันปิดกล่องและตัดแพ็คเกจจิ้ง'}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Main Studio Split Layout */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* LEFT: PRECISION AR CAMERA STAGE (7/8 cols) */}
+          <section className="lg:col-span-7 xl:col-span-8 bg-white rounded-2xl border border-zinc-200 p-4 sm:p-5 space-y-4">
+            {/* Camera Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+              <div className="flex items-center gap-2 min-w-0">
                 <span
-                  className={`w-3.5 h-3.5 rounded-full ${
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                     recordingState === 'recording'
-                      ? 'bg-rose-500 animate-ping'
+                      ? 'bg-rose-500 animate-pulse'
                       : isCameraActive
                       ? 'bg-emerald-500'
-                      : 'bg-slate-300'
+                      : 'bg-zinc-300'
                   }`}
                 />
-                <h2 className="font-bold text-sm sm:text-base text-slate-800">
+                <h2 className="font-semibold text-sm text-zinc-900 truncate">
                   {recordingState === 'recorded'
-                    ? '🎬 ตัวอย่างคลิปที่บันทึกเสร็จแล้ว'
+                    ? 'ตัวอย่างคลิปที่บันทึกเสร็จแล้ว'
                     : isCameraActive
-                    ? '📹 สตูดิโอกล้อง (นำบาร์โค้ดมาจ่อหน้ากล้องได้เลย)'
-                    : '📹 สตูดิโอกล้องสำหรับแพ็กของ'}
+                    ? 'กล้องตรวจจับบาร์โค้ด AR'
+                    : 'สตูดิโอกล้องแพ็คของ'}
                 </h2>
               </div>
 
-              {/* Camera Switchers */}
               <div className="flex items-center gap-1.5 flex-wrap">
                 {videoDevices.length > 0 && (
                   <select
                     value={selectedDeviceId}
                     onChange={(e) => handleSelectDevice(e.target.value)}
-                    className="max-w-[160px] px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-purple-500"
-                    title="เลือกตัวกล้อง (รองรับกล้องคอม, USB, Iriun, Camo)"
+                    aria-label="เลือกกล้อง"
+                    className="max-w-[155px] px-2.5 py-1.5 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 bg-zinc-50 focus:outline-none focus:border-zinc-900"
                   >
-                    <option value="auto">🎥 กล้องอัตโนมัติ</option>
+                    <option value="auto">กล้องอัตโนมัติ</option>
                     {videoDevices.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
                         {d.label || `กล้องตัวที่ ${i + 1}`}
@@ -1745,30 +2201,86 @@ ${trackStr}
                   </select>
                 )}
 
+                {/* 1-Tap Live Video Receiver on Mac (Same as /measure) */}
                 <button
                   type="button"
-                  onClick={startRemoteCameraSession}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                  onClick={() => {
+                    if (receiverStatus !== 'idle' || isRemoteCameraActive) {
+                      stopRemoteCameraSession();
+                      startCamera();
+                    } else {
+                      startLiveReceiverMode(DEFAULT_PACKING_ROOM, false);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
                     isRemoteCameraActive
                       ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100'
+                      : receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   }`}
-                  title="ใช้กล้องมือถือส่งภาพสดเข้าคอมผ่าน QR (ไม่ต้องใช้ Apple ID เดียวกัน)"
+                  title="รับสัญญาณภาพสดจากกล้องมือถือเข้า Mac โดยตรง (ห้อง PACKING-LIVE)"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>
+                    {isRemoteCameraActive
+                      ? 'รับภาพสดอยู่ (หยุด)'
+                      : receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                      ? 'กำลังรอสัญญาณ...'
+                      : 'รับสัญญาณกล้องสด'}
+                  </span>
+                </button>
+
+                {/* 1-Tap Live Broadcast from Mobile to Mac (Same as /measure) */}
+                <button
+                  type="button"
+                  onClick={toggleLiveSenderMode}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
+                    senderStatus === 'connected'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : senderStatus !== 'idle'
+                      ? 'bg-amber-500 text-white border-amber-500'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                  }`}
+                  title="กดบนมือถือเพื่อส่งภาพกล้องสดเข้า Mac ทันที (ไม่ต้องสแกน QR)"
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  <span>{isRemoteCameraActive ? 'มือถือเชื่อมแล้ว' : 'กล้องมือถือ (QR)'}</span>
+                  <span className="hidden sm:inline">
+                    {senderStatus === 'connected'
+                      ? 'กำลังส่งขึ้น Mac'
+                      : senderStatus !== 'idle'
+                      ? 'รอ Mac รับ...'
+                      : 'ส่งกล้องขึ้น Mac'}
+                  </span>
+                </button>
+
+                {/* Optional QR Pairing Shortcut */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (receiverStatus === 'idle' && !isRemoteCameraActive) {
+                      startLiveReceiverMode(DEFAULT_PACKING_ROOM, true);
+                    } else {
+                      setShowRemoteQrModal(true);
+                    }
+                  }}
+                  aria-label="แสดง QR เปิดกล้องบนมือถือเครื่องอื่น"
+                  title="แสดง QR สำหรับเปิดหน้ากล้องบนมือถือเครื่องอื่น"
+                  className="p-1.5 rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 hover:border-zinc-400 transition"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
                 </button>
 
                 {!isRemoteCameraActive && (
                   <button
                     type="button"
                     onClick={toggleCameraFacing}
-                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 flex items-center gap-1 transition"
-                    title="สลับกล้องหน้า/กล้องหลัง"
+                    className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
+                    title="สลับกล้องหน้า/หลัง"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-purple-600" />
+                    <RotateCcw className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">
-                      {cameraFacing === 'environment' ? 'กล้องหลัง (โต๊ะแพ็ก)' : 'กล้องหน้า'}
+                      {cameraFacing === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}
                     </span>
                   </button>
                 )}
@@ -1787,36 +2299,33 @@ ${trackStr}
                       startCamera(cameraFacing, selectedDeviceId, nextMic);
                     }
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition ${
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
                     isMicEnabled
-                      ? 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100'
-                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400'
                   }`}
-                  title={isMicEnabled ? 'กำลังอัดเสียงไมค์ (กดเพื่อปิดเสียง)' : 'ปิดเสียงไมค์อยู่ (อัดเฉพาะภาพ)'}
                 >
-                  {isMicEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  <span className="hidden sm:inline">{isMicEnabled ? 'อัดเสียง' : 'ไม่มีเสียง'}</span>
+                  {isMicEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{isMicEnabled ? 'อัดเสียง' : 'ปิดไมค์'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setAspectRatio(aspectRatio === '16-9' ? '9-16' : '16-9')}
-                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 flex items-center gap-1 transition"
-                  title="เปลี่ยนสัดส่วนแนวนอน (16:9) หรือแนวตั้ง (9:16)"
+                  className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
                 >
-                  <Sliders className="w-3.5 h-3.5 text-slate-500" />
-                  <span>{aspectRatio === '16-9' ? 'แนวนอน 16:9' : 'แนวตั้ง 9:16'}</span>
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>{aspectRatio === '16-9' ? '16:9' : '9:16'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Viewfinder Screen Box */}
+            {/* Live AR Viewfinder Container */}
             <div
-              className={`relative bg-slate-950 rounded-2xl overflow-hidden flex items-center justify-center transition-all ${
+              className={`relative bg-zinc-950 rounded-2xl overflow-hidden flex items-center justify-center transition-all ${
                 aspectRatio === '16-9' ? 'aspect-video w-full' : 'aspect-[9/16] max-w-sm mx-auto'
               }`}
             >
-              {/* Recorded Video Playback Preview */}
               {recordingState === 'recorded' && recordedVideoUrl ? (
                 <video
                   src={recordedVideoUrl}
@@ -1826,434 +2335,598 @@ ${trackStr}
                   className="w-full h-full object-contain bg-black"
                 />
               ) : (
-                /* Live Camera Stream */
-                <video
-                  ref={videoPreviewRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`w-full h-full object-cover ${!isCameraActive ? 'hidden' : ''}`}
-                />
+                <>
+                  <video
+                    ref={videoPreviewRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${!isCameraActive ? 'hidden' : ''}`}
+                  />
+
+                  {/* Precision AR Canvas Overlay (Matches /measure RealtimeCameraScanner) */}
+                  {isCameraActive && (
+                    <canvas
+                      ref={arOverlayCanvasRef}
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    />
+                  )}
+                </>
               )}
 
-              {/* Camera Off Placeholder */}
+              {/* Camera Waiting / Error / Off State */}
               {!isCameraActive && recordingState !== 'recorded' && (
-                <div className="text-center p-6 space-y-4 text-slate-400">
-                  <div className="w-16 h-16 rounded-3xl bg-slate-800/80 mx-auto flex items-center justify-center text-purple-400 border border-slate-700">
-                    <Camera className="w-8 h-8" />
+                <div className="text-center p-6 space-y-4 max-w-md">
+                  <div className="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 mx-auto flex items-center justify-center text-zinc-300">
+                    {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
+                      <Radio className="w-7 h-7 text-emerald-400 animate-pulse" />
+                    ) : cameraError ? (
+                      <AlertCircle className="w-7 h-7 text-rose-400" />
+                    ) : (
+                      <Camera className="w-7 h-7" />
+                    )}
                   </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold text-white">กล้องยังไม่ได้เปิดใช้งาน</p>
-                    <p className="text-xs text-slate-400">คลิกเปิดกล้องเพื่อเริ่มตรวจจับบาร์โค้ด</p>
+                  <div className="space-y-1.5">
+                    <p className="text-sm font-semibold text-white">
+                      {receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                        ? `กำลังรอสัญญาณกล้องสด (ห้อง ${remoteRoomId})`
+                        : cameraError
+                        ? 'ไม่สามารถเปิดกล้องได้'
+                        : 'กล้องยังไม่ได้เปิดใช้งาน'}
+                    </p>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                        ? receiverMsg ||
+                          'เปิดหน้าแพ็คของบนมือถือแล้วกด "ส่งกล้องขึ้น Mac" หรือสแกน QR เพื่อเริ่มส่งภาพสดทันที'
+                        : cameraError ||
+                          'เปิดกล้องในเครื่อง หรือกดรับสัญญาณกล้องสดจากมือถือเพื่อตรวจจับบาร์โค้ด AR'}
+                    </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => startCamera()}
-                      className="px-4 py-2.5 rounded-xl bg-purple-600 text-white font-bold text-xs sm:text-sm hover:bg-purple-700 transition shadow-lg shadow-purple-600/30 flex items-center gap-1.5"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>เปิดกล้องสตูดิโอ</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={startRemoteCameraSession}
-                      className="px-4 py-2.5 rounded-xl bg-slate-800 text-purple-200 border border-slate-700 font-bold text-xs sm:text-sm hover:bg-slate-700 transition flex items-center gap-1.5"
-                    >
-                      <Smartphone className="w-4 h-4 text-emerald-400" />
-                      <span>ใช้กล้องมือถือ (QR)</span>
-                    </button>
+                    {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowRemoteQrModal(true)}
+                          className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>แสดง QR เปิดกล้องมือถือ</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopRemoteCameraSession();
+                            startCamera();
+                          }}
+                          className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>สลับกลับกล้องเครื่องนี้</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startCamera()}
+                          className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{cameraError ? 'ลองเปิดกล้องใหม่' : 'เปิดกล้องสตูดิโอ'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM, false)}
+                          className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
+                        >
+                          <Radio className="w-3.5 h-3.5" />
+                          <span>รับสัญญาณกล้องสด (บน Mac)</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* ===================================================== */}
-              {/* CAMERA AIMING RETICLE & LASER SCANNER OVERLAY         */}
-              {/* ===================================================== */}
+              {/* Minimal Telemetry HUD Overlays (Non-Occluding Corners) */}
               {isCameraActive && recordingState !== 'recorded' && (
-                <div className="absolute inset-0 pointer-events-none p-4 flex flex-col justify-between select-none">
-                  {/* Top Overlay: Branding & Recording Indicator */}
+                <div className="absolute inset-0 pointer-events-none p-3.5 flex flex-col justify-between select-none">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 flex items-center gap-2 text-white">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="text-[11px] font-black tracking-wider uppercase">
-                        VIVIDA CRYSTAL • CAMERA SCANNER
+                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white">
+                      <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-[11px] font-medium tracking-tight">
+                        AR Scanner · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
                       </span>
                     </div>
 
                     {recordingState === 'recording' && (
-                      <div className="bg-rose-600/95 backdrop-blur-md px-3 py-1 rounded-xl text-white font-mono font-bold text-xs flex items-center gap-1.5 shadow-lg animate-pulse">
-                        <span className="w-2.5 h-2.5 rounded-full bg-white" />
+                      <div className="bg-rose-600/95 px-2.5 py-1 rounded-lg text-white font-mono font-semibold text-xs flex items-center gap-1.5 tabular-nums">
+                        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
                         <span>REC {formatTime(recordingDuration)}</span>
                       </div>
                     )}
                   </div>
 
-                  {/* CENTER: AIMING RETICLE BOX FOR BARCODE SCANNING */}
-                  <div className="self-center relative w-72 h-44 rounded-2xl border-2 border-dashed border-emerald-400/80 bg-emerald-500/5 flex flex-col items-center justify-center p-3 text-center shadow-2xl">
-                    {/* Animated Scanning Laser Line */}
-                    <div className="absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-bounce shadow-lg shadow-emerald-400" />
-
-                    {/* Corner Reticle Brackets */}
-                    <div className="absolute top-0 left-0 w-4 h-4 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg" />
-                    <div className="absolute top-0 right-0 w-4 h-4 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg" />
-                    <div className="absolute bottom-0 left-0 w-4 h-4 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg" />
-                    <div className="absolute bottom-0 right-0 w-4 h-4 border-b-4 border-r-4 border-emerald-400 rounded-br-lg" />
-
-                    {/* Guidance Text inside Reticle */}
-                    <div className="bg-black/70 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-white/10 text-white text-xs space-y-0.5">
-                      {packingStep === 'STEP_1_SCAN_ORDER' && (
-                        <>
-                          <p className="font-bold text-amber-300">🎯 จ่อบาร์โค้ดใบปะหน้าพัสดุ</p>
-                          <p className="text-[10px] text-slate-300">เพื่อเริ่มแพ็กและอัดวิดีโอ</p>
-                        </>
-                      )}
-                      {packingStep === 'STEP_2_SCAN_ITEMS' && (
-                        <>
-                          <p className="font-bold text-emerald-300">💎 จ่อบาร์โค้ดหินทีละชิ้น</p>
-                          <p className="text-[10px] text-slate-300">เพื่อตรวจเช็คของลงกล่อง</p>
-                        </>
-                      )}
-                      {packingStep === 'STEP_3_SEAL_BOX' && (
-                        <>
-                          <p className="font-bold text-emerald-300">📦 หินครบทุกชิ้นแล้ว!</p>
-                          <p className="text-[10px] text-slate-300">พันบับเบิ้ล & ปิดเทปกล่องหน้ากล้อง</p>
-                        </>
-                      )}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-zinc-200 text-[11px] font-mono truncate max-w-[70%]">
+                      {lastDetectedCode
+                        ? `ล่าสุด: ${lastDetectedCode}`
+                        : autoScanEnabled
+                        ? 'กำลังตรวจจับบาร์โค้ดในเฟรม...'
+                        : 'พักการตรวจจับ AR'}
                     </div>
-                  </div>
-
-                  {/* Bottom Overlay: Last Detected Code Feedback */}
-                  <div className="bg-black/75 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/10 max-w-md text-white text-xs flex items-center justify-between">
-                    <span className="text-[11px] text-slate-300 truncate">
-                      {lastDetectedCode ? `🔍 ล่าสุดตรวจพบ: ${lastDetectedCode}` : '📷 กำลังตรวจจับบาร์โค้ดในเฟรม...'}
-                    </span>
-                    <span className="text-[10px] text-emerald-400 font-mono font-bold shrink-0">
-                      Auto-Detect: ON
-                    </span>
+                    <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 text-[10px] font-mono font-semibold text-emerald-400 shrink-0">
+                      {autoScanEnabled ? 'AUTO AR' : 'PAUSED'}
+                    </div>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Studio Action & Quick Control Bar */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Left Action buttons depending on Step */}
-                <div className="flex items-center gap-2">
-                  {recordingState === 'recorded' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleReadyForNextParcel}
-                        className="px-5 py-3 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-black text-sm transition flex items-center gap-2 shadow-md shadow-purple-600/20 active:scale-95"
-                      >
-                        <Box className="w-4 h-4" />
-                        <span>📦 พร้อมแพ็กกล่องถัดไป</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleDownloadVideo}
-                        className="p-3 rounded-2xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition shadow-xs"
-                        title="ดาวน์โหลดคลิปลงเครื่อง"
-                      >
-                        <Download className="w-4 h-4" />
-                      </button>
-                    </>
-                  )}
-
-                  {recordingState === 'recording' && packingStep !== 'STEP_3_SEAL_BOX' && (
-                    <div className="inline-flex items-center gap-2 text-xs font-bold text-purple-700 bg-purple-50 px-3.5 py-2.5 rounded-xl border border-purple-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
-                      <span>กำลังอัดวิดีโอ: สแกนบาร์โค้ดหินในกล่องให้ครบเพื่อปลดล็อคปุ่มปิดกล่อง</span>
-                    </div>
-                  )}
+            {/* Live Mobile Broadcast Banner */}
+            {senderStatus !== 'idle' && (
+              <div
+                role="status"
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+                  senderStatus === 'connected'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Radio
+                    className={`w-4 h-4 shrink-0 ${
+                      senderStatus === 'connected' ? 'text-emerald-600' : 'text-amber-600 animate-pulse'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {senderMsg || `กำลังส่งภาพสดเข้าห้อง ${remoteRoomId}`}
+                  </span>
                 </div>
-
-                {/* Right: Instagram Direct Message Auto-Copy Button */}
                 <button
                   type="button"
-                  onClick={() => handleCopyIgMessage()}
-                  className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white font-bold text-xs sm:text-sm shadow-md shadow-pink-500/20 hover:opacity-95 active:scale-95 transition flex items-center gap-1.5 ml-auto"
-                  title="คัดลอกข้อความทักหาลูกค้าใน IG พร้อมลิงก์คลิป"
+                  onClick={toggleLiveSenderMode}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-700 hover:text-zinc-900 text-[11px] font-semibold shrink-0"
                 >
-                  <Share2 className="w-4 h-4" />
-                  <span>📋 ก๊อปปี้ข้อความส่ง IG</span>
+                  หยุดส่ง
                 </button>
               </div>
+            )}
 
-              {/* Hint text */}
-              <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-200/60">
-                <span>💡 นำบาร์โค้ดมาจ่อหน้ากล้องระยะประมาณ 10-25 ซม. ให้ตรงกับกรอบเล็งสีเขียว</span>
-                <span>🔊 ระบบจะส่งเสียง Beep ทันทีเมื่อกล้องจับภาพได้</span>
-              </div>
-            </div>
-          </div>
-
-          {/* ========================================================= */}
-          {/* RIGHT: GUIDED ITEMS CHECKLIST & ORDER DETAILS (5 Cols)    */}
-          {/* ========================================================= */}
-          <div className="lg:col-span-5 xl:col-span-4 space-y-5">
-            {/* Box Target & Items Checklist Card */}
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
-              {/* Header */}
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="space-y-0.5">
-                  <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
-                    <Box className="w-4 h-4 text-purple-600" />
-                    <span>รายการสินค้าในกล่องนี้</span>
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {selectedOrder ? `ออเดอร์: ${selectedOrder.order_no}` : 'รอสแกนใบปะหน้าบิล'}
-                  </p>
+            {/* Inline Scan / Upload Feedback Strip */}
+            {(scanFeedback || uploadError || isUploading) && (
+              <div
+                role="status"
+                className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+                  isUploading
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : uploadError || scanFeedback?.tone === 'error'
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : scanFeedback?.tone === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {isUploading ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : uploadError || scanFeedback?.tone === 'error' ? (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {isUploading
+                      ? 'กำลังอัปโหลดคลิปแพ็กของขึ้น Cloudflare R2 กรุณารอสักครู่...'
+                      : uploadError || scanFeedback?.text}
+                  </span>
                 </div>
-
-                {/* Verified Counter Badge */}
-                {selectedOrder && (
-                  <span
-                    className={`text-xs font-black px-2.5 py-1 rounded-full border ${
-                      isAllItemsVerified
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                        : 'bg-amber-100 text-amber-800 border-amber-300'
-                    }`}
+                {!isUploading && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanFeedback(null);
+                      setUploadError(null);
+                    }}
+                    aria-label="ปิดข้อความแจ้งเตือน"
+                    className="p-0.5 rounded hover:bg-black/5 shrink-0"
                   >
-                    {verifiedItemsCount} / {totalItemsCount} ชิ้น
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Studio Action Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-zinc-100">
+              <div className="flex items-center gap-2 flex-wrap">
+                {recordingState === 'recorded' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={handleReadyForNextParcel}
+                      className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm transition flex items-center gap-2 disabled:opacity-50"
+                    >
+                      {isUploading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Box className="w-4 h-4" />
+                      )}
+                      <span>{isUploading ? 'กำลังอัปโหลด...' : 'พร้อมแพ็กกล่องถัดไป'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadVideo}
+                      className="px-3 py-2.5 rounded-xl bg-white border border-zinc-200 text-zinc-700 hover:border-zinc-400 text-xs font-medium transition flex items-center gap-1.5 tabular-nums"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        ดาวน์โหลดคลิป{recordedFileSizeMb !== null ? ` (${recordedFileSizeMb} MB)` : ''}
+                      </span>
+                    </button>
+                  </>
+                )}
+
+                {recordingState === 'recording' && packingStep !== 'STEP_3_SEAL_BOX' && (
+                  <div className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 bg-zinc-100 px-3 py-2 rounded-xl">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                    <span>สแกนสินค้าให้ครบทุกชิ้นเพื่อปลดล็อคปุ่มปิดกล่อง</span>
+                  </div>
+                )}
+
+                {recordingState === 'idle' && (
+                  <span className="text-xs text-zinc-500">
+                    ส่องบาร์โค้ดใบปะหน้าหรือเลือกบิลทางขวาเพื่อเริ่มบันทึกอัตโนมัติ
                   </span>
                 )}
               </div>
 
-              {/* USB / Wireless Barcode Gun & Manual Scan Input Bar */}
+              <button
+                type="button"
+                onClick={() => handleCopyIgMessage()}
+                disabled={!selectedOrder && !selectedSku && !recordedVideoUrl}
+                className="px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 hover:border-zinc-900 text-zinc-800 font-medium text-xs transition flex items-center gap-1.5 ml-auto disabled:opacity-40"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>คัดลอกข้อความส่ง IG</span>
+              </button>
+            </div>
+          </section>
+
+          {/* RIGHT: ACTIVE PARCEL WORKBENCH (5/4 cols) */}
+          <aside className="lg:col-span-5 xl:col-span-4 space-y-4">
+            <div className="bg-white rounded-2xl border border-zinc-200 p-4 sm:p-5 space-y-4">
+              {/* Workbench Header */}
+              <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-sm text-zinc-900 flex items-center gap-1.5">
+                    <Package className="w-4 h-4 text-zinc-600" />
+                    <span>รายการสินค้าในกล่องนี้</span>
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                    {selectedOrder
+                      ? `ออเดอร์ ${selectedOrder.order_no}`
+                      : selectedSku
+                      ? `แพ็กด่วน ${selectedSku}`
+                      : 'รอสแกนหรือเลือกบิล'}
+                  </p>
+                </div>
+
+                {(selectedOrder || selectedSku) && (
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-1 rounded-full border tabular-nums shrink-0 ${
+                      isAllItemsVerified
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {verifiedPiecesCount} / {totalPiecesCount} ชิ้น
+                  </span>
+                )}
+              </div>
+
+              {/* USB Barcode Gun / Manual Code Input */}
               <form onSubmit={handleManualScanSubmit} className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Barcode className="w-4 h-4 text-purple-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Barcode className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={manualScanCode}
                     onChange={(e) => setManualScanCode(e.target.value)}
                     placeholder={
                       packingStep === 'STEP_1_SCAN_ORDER'
-                        ? 'ยิงบาร์โค้ด/พิมพ์รหัสบิล INV-... เพื่อเริ่มแพ็ก'
-                        : 'ยิงบาร์โค้ดหิน / ของแถม GIFT-... เพื่อติ๊กลงกล่อง'
+                        ? 'ยิงบาร์โค้ด หรือพิมพ์รหัสบิล INV-...'
+                        : packingStep === 'STEP_2_SCAN_ITEMS'
+                        ? 'ยิงบาร์โค้ดหิน / ของแถม เพื่อเช็ก'
+                        : 'ยิงบาร์โค้ดเลขพัสดุขนส่ง...'
                     }
-                    className="w-full pl-9 pr-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    className="w-full pl-9 pr-3 py-2 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:outline-none focus:border-zinc-900"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shrink-0 transition"
+                  className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs shrink-0 transition"
                 >
-                  สแกน
+                  ตกลง
                 </button>
               </form>
 
-              {/* STATE 1: WAITING FOR ORDER SCAN */}
-              {!selectedOrder && packingStep === 'STEP_1_SCAN_ORDER' && (
-                <div className="p-5 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300 space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center mx-auto">
-                    <Scan className="w-6 h-6 animate-pulse" />
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-sm font-bold text-slate-800">ขั้นตอนที่ 1: สแกนใบปะหน้าเริ่มแพ็ก</p>
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      นำใบปะหน้าซองพัสดุ (QR Code / Barcode ของบิล) มาส่องหน้ากล้อง หรือใช้ปืนยิงบาร์โค้ดยิงเพื่อโหลดรายการหินและเริ่มอัดวิดีโออัตโนมัติ
-                    </p>
+              {/* STEP 1: Searchable Order Picker List */}
+              {!selectedOrder && !selectedSku && packingStep === 'STEP_1_SCAN_ORDER' && (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={orderSearchQuery}
+                      onChange={(e) => setOrderSearchQuery(e.target.value)}
+                      placeholder="ค้นหาบิล ชื่อลูกค้า หรือ SKU เพื่อเลือกแพ็ก..."
+                      className="w-full pl-8 pr-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-xl focus:bg-white focus:outline-none focus:border-zinc-900"
+                    />
                   </div>
 
-                  {/* Manual Order Picker Fallback (just in case printed barcode is missing) */}
-                  <div className="pt-2 border-t border-slate-200/80 space-y-2">
-                    <span className="text-[11px] text-slate-400 block">หรือคลิกเลือกบิลที่พร้อมแพ็ก:</span>
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        const ord = orders.find((o) => o.id === e.target.value);
-                        if (ord) openOrderBoxAndStartRecording(ord);
-                      }}
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 font-semibold"
-                    >
-                      <option value="">-- เลือกบิลที่ต้องการแพ็กของ --</option>
-                      {orders
-                        .filter((o) => o.status !== 'OPEN_BOX' && o.status !== 'CANCELLED')
-                        .map((ord) => (
-                          <option key={ord.id} value={ord.id}>
-                            {ord.order_no} • {ord.customer_name} ({ord.items.length} รายการ)
-                          </option>
-                        ))}
-                    </select>
-                  </div>
+                  {loading ? (
+                    <div className="py-8 text-center text-xs text-zinc-400 flex items-center justify-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>กำลังโหลดรายการบิล...</span>
+                    </div>
+                  ) : packableOrders.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-zinc-400 bg-zinc-50 rounded-xl border border-dashed border-zinc-200">
+                      ไม่พบบิลที่พร้อมแพ็ค
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+                      {packableOrders.slice(0, 25).map((ord) => {
+                        const isPacked = Boolean(ord.packing_video_url || ord.status === 'SHIPPED');
+                        const totalQty = ord.items.reduce((s, i) => s + Math.max(1, i.qty || 1), 0);
+                        const thumbs = ord.items
+                          .map((i) => i.r2_thumbnail_url || productBySkuOrId.get(i.sku.toLowerCase())?.r2_thumbnail_url)
+                          .filter(Boolean) as string[];
+                        return (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            onClick={() => openOrderBoxAndStartRecording(ord)}
+                            className="w-full p-3 rounded-xl border border-zinc-200 bg-white hover:border-zinc-900 text-left transition flex items-center justify-between gap-3 group"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-10 h-10 rounded-lg bg-zinc-100 border border-zinc-200 overflow-hidden shrink-0 flex items-center justify-center">
+                                {thumbs[0] ? (
+                                  <img
+                                    src={thumbs[0]}
+                                    alt={ord.order_no}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Package className="w-4 h-4 text-zinc-400" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-mono font-semibold text-zinc-900 truncate">
+                                    {ord.order_no}
+                                  </span>
+                                  {isPacked && (
+                                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                      แพ็กแล้ว
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-zinc-600 truncate mt-0.5">
+                                  {ord.customer_name}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <span className="text-[11px] font-semibold text-zinc-700 tabular-nums block">
+                                {totalQty} ชิ้น
+                              </span>
+                              <span className="text-[10px] text-zinc-400 group-hover:text-zinc-900 transition">
+                                เริ่มแพ็ก
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* STATE 2 & 3: ORDER OPENED - SHOW ITEMS CHECKLIST */}
+              {/* STEP 2 & 3: Active Order Checklist + Visual Mini-Cards */}
               {selectedOrder && (
-                <div className="space-y-3">
-                  {/* Order Customer Info & Label Print Button */}
-                  <div className="p-3 bg-purple-50/60 rounded-2xl border border-purple-100 text-xs space-y-1.5">
+                <div className="space-y-4">
+                  {/* Customer Strip */}
+                  <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-black text-purple-950">{selectedOrder.order_no}</span>
+                      <span className="font-mono font-semibold text-zinc-900">
+                        {selectedOrder.order_no}
+                      </span>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setLabelModalOrder(selectedOrder)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[10px] transition"
-                          title="ดูหรือพิมพ์ใบปะหน้าพัสดุ"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-zinc-200 hover:border-zinc-400 text-zinc-700 font-medium text-[11px] transition"
                         >
                           <QrCode className="w-3 h-3" />
                           <span>ใบปะหน้า</span>
                         </button>
-                        <span className="text-[10px] text-purple-700 font-bold bg-purple-100 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] font-medium text-zinc-600 bg-zinc-200/70 px-1.5 py-0.5 rounded">
                           {selectedOrder.channel}
                         </span>
                       </div>
                     </div>
-                    <p className="text-slate-700">
-                      👤 ลูกค้า: <span className="font-bold">{selectedOrder.customer_name}</span>
-                    </p>
+                    <p className="text-zinc-800 font-medium">{selectedOrder.customer_name}</p>
                     {selectedOrder.customer_phone && (
-                      <p className="text-slate-600 text-[11px]">📞 โทร: {selectedOrder.customer_phone}</p>
+                      <p className="text-zinc-500 text-[11px] tabular-nums">
+                        โทร {selectedOrder.customer_phone}
+                      </p>
                     )}
                   </div>
 
-                  {/* Guided Items Checklist */}
+                  {/* Guided Items Checklist (With Product Photos & Multi-Qty Support) */}
                   <div className="space-y-2">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                      จ่อบาร์โค้ดหิน / ของแถมทีละชิ้นหน้ากล้องเพื่อเช็กของลงกล่อง:
+                    <span className="text-[11px] font-medium text-zinc-500 block">
+                      ส่องบาร์โค้ดทีละชิ้น หรือแตะที่รายการเพื่อยืนยันด้วยตนเอง
                     </span>
 
                     {selectedOrder.items.map((item, idx) => {
-                      const isChecked = Boolean(checkedItemSkus[item.sku]);
-                      const verifiedAtSec = itemVerifiedTimestamps[item.sku];
-                      const isGift = Boolean(item.sku?.startsWith('GIFT'));
+                      const neededQty = Math.max(1, item.qty || 1);
+                      const checkedQty = checkedLineCounts[idx] || 0;
+                      const isComplete = checkedQty >= neededQty;
+                      const verifiedAtSec = lineVerifiedTimestamps[idx];
+                      const matchedProd =
+                        productBySkuOrId.get(item.product_id) ||
+                        productBySkuOrId.get(item.sku.toLowerCase());
+                      const thumbUrl = item.r2_thumbnail_url || matchedProd?.r2_thumbnail_url;
+                      const isGift = Boolean(item.is_freebie || item.sku?.startsWith('GIFT'));
                       const isStand = Boolean(item.sku?.startsWith('STN-'));
+
                       return (
-                        <div
-                          key={idx}
-                          className={`p-3 rounded-2xl border transition flex items-center justify-between gap-3 ${
-                            isChecked
-                              ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
-                              : 'bg-white border-slate-200 text-slate-700 shadow-xs'
+                        <button
+                          key={`${item.product_id || item.sku}_${idx}`}
+                          type="button"
+                          onClick={() => handleManualToggleLine(idx)}
+                          className={`w-full p-2.5 rounded-xl border transition flex items-center justify-between gap-2.5 text-left ${
+                            isComplete
+                              ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                              : checkedQty > 0
+                              ? 'bg-amber-50/50 border-amber-300 text-zinc-900'
+                              : 'bg-white border-zinc-200 hover:border-zinc-400 text-zinc-800'
                           }`}
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            {/* Checkmark or Step Number */}
-                            <button
-                              type="button"
-                              onClick={() => handleManualToggleItem(item.sku)}
-                              className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 transition ${
-                                isChecked
-                                  ? 'bg-emerald-500 text-white shadow-xs'
-                                  : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
-                              }`}
-                              title="คลิกเพื่อสลับสถานะด้วยตนเอง"
-                            >
-                              {isChecked ? <Check className="w-4 h-4 stroke-[3]" /> : idx + 1}
-                            </button>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-10 h-10 rounded-lg bg-zinc-100 border border-zinc-200 overflow-hidden shrink-0 flex items-center justify-center relative">
+                              {thumbUrl ? (
+                                <img
+                                  src={thumbUrl}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : isStand ? (
+                                <Layers className="w-4 h-4 text-zinc-400" />
+                              ) : isGift ? (
+                                <Gift className="w-4 h-4 text-zinc-400" />
+                              ) : (
+                                <Gem className="w-4 h-4 text-zinc-400" />
+                              )}
+                              {isComplete && (
+                                <span className="absolute inset-0 bg-emerald-600/75 flex items-center justify-center">
+                                  <Check className="w-4 h-4 text-white stroke-[3]" />
+                                </span>
+                              )}
+                            </div>
 
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold text-xs truncate">{item.name}</span>
+                                <span className="font-semibold text-xs truncate">{item.name}</span>
                                 {isGift && (
-                                  <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                    🎁 ของแถม
+                                  <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                                    ของแถม
                                   </span>
                                 )}
                                 {isStand && (
-                                  <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800 border border-purple-300">
-                                    🪵 ขาตั้ง
+                                  <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-zinc-200 text-zinc-800">
+                                    ขาตั้ง
                                   </span>
                                 )}
-                                <span className="text-[10px] font-black text-slate-500">
-                                  x{item.qty || 1}
-                                </span>
                               </div>
                               <div className="flex items-center gap-2 mt-0.5">
-                                <span className="text-[10px] font-mono text-purple-700 font-semibold">
+                                <span className="text-[10px] font-mono text-zinc-500">
                                   {item.sku}
                                 </span>
-                                {isChecked && verifiedAtSec !== undefined && (
-                                  <span className="text-[9px] font-mono font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.2 rounded">
-                                    🎥 บันทึกตอน {formatTime(verifiedAtSec)}
+                                {checkedQty > 0 && verifiedAtSec !== undefined && (
+                                  <span className="text-[10px] font-mono font-medium text-emerald-700 tabular-nums">
+                                    {formatTime(verifiedAtSec)}
                                   </span>
                                 )}
                               </div>
                             </div>
                           </div>
 
-                          {/* Status Badge */}
-                          <div className="shrink-0 text-right">
-                            {isChecked ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>ใส่กล่องแล้ว</span>
+                          <div className="shrink-0 text-right tabular-nums">
+                            {neededQty > 1 ? (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  isComplete
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-zinc-100 text-zinc-700'
+                                }`}
+                              >
+                                {checkedQty}/{neededQty}
+                              </span>
+                            ) : isComplete ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>ครบ</span>
                               </span>
                             ) : (
-                              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                                ⏳ รอสแกน
+                              <span className="text-[11px] font-medium text-amber-700">
+                                รอสแกน
                               </span>
                             )}
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
 
-                  {/* Add Freebies & Stands directly while packing (updates order cost) */}
-                  {selectedOrder && (
-                    <div className="p-3 bg-emerald-50/70 rounded-2xl border border-emerald-200/90 space-y-2">
-                      <div className="flex items-center justify-between text-[11px] gap-2">
-                        <span className="font-bold text-emerald-950 flex items-center gap-1.5">
-                          <Gift className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>เพิ่มของแถม / ขาตั้งลงกล่อง</span>
-                        </span>
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                          ต้นทุนบิลนี้ ฿{Number(selectedOrder.total_cost || 0).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openExtraBoxPicker('STONE_FREEBIE')}
-                          className="py-2 px-2 rounded-xl bg-white hover:bg-emerald-100/80 border border-emerald-200 text-emerald-900 font-bold text-[11px] flex items-center justify-center gap-1 transition active:scale-95"
-                        >
-                          <Gem className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="truncate">+ หินของแถม</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openExtraBoxPicker('GIFT_NON_STONE')}
-                          className="py-2 px-2 rounded-xl bg-white hover:bg-teal-100/80 border border-teal-200 text-teal-900 font-bold text-[11px] flex items-center justify-center gap-1 transition active:scale-95"
-                        >
-                          <Gift className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                          <span className="truncate">+ ของแถม</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openExtraBoxPicker('STAND')}
-                          className="py-2 px-2 rounded-xl bg-white hover:bg-purple-100/80 border border-purple-200 text-purple-900 font-bold text-[11px] flex items-center justify-center gap-1 transition active:scale-95"
-                        >
-                          <Layers className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                          <span className="truncate">+ ขาตั้ง</span>
-                        </button>
-                      </div>
-                    </div>
+                  {/* Extra Freebies & Stands Visual Mini-Cards */}
+                  <ExtraItemsCardPicker
+                    orderNo={selectedOrder.order_no}
+                    orderTotalCost={selectedOrder.total_cost || 0}
+                    catalog={extraCatalog}
+                    allProducts={products}
+                    isSaving={isSavingExtraItems}
+                    onConfirmAdd={handleConfirmAddExtraItems}
+                  />
+
+                  {/* Packaging Supplies Visual Mini-Cards */}
+                  {packagingItems.length > 0 && (
+                    <PackagingCardsPicker
+                      boxes={packagingBoxes}
+                      accessories={packagingAccessories}
+                      selectedQtys={selectedPackagingQtys}
+                      selectedCount={selectedPackagingSummary.count}
+                      selectedTotalCost={selectedPackagingSummary.totalCost}
+                      deducted={packagingDeducted}
+                      onToggleBox={toggleBoxSelection}
+                      onAdjustAccessory={adjustPackagingQty}
+                    />
                   )}
 
-                  {/* Flexible Tracking Number & Shipping Cost Box (Can fill now or later) */}
-                  <div className="p-3 bg-zinc-50 rounded-2xl border border-zinc-200 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-zinc-800 flex items-center gap-1.5">
+                  {/* Tracking Number, Shipping Cost & Packing Notes */}
+                  <div className="p-3.5 rounded-2xl bg-zinc-50/70 border border-zinc-200 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-900 flex items-center gap-1.5">
                         <Truck className="w-3.5 h-3.5 text-zinc-500" />
                         <span>เลขพัสดุ &amp; ค่าส่งจริง</span>
                       </span>
-                      <span className="text-[10px] text-zinc-400">ใส่ตอนนี้หรือทีหลังได้</span>
+                      <span className="text-[11px] text-zinc-400">กรอกตอนนี้หรือทีหลังได้</span>
                     </div>
+
                     <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         value={trackingNo}
-                        onChange={(e) => setTrackingNo(e.target.value)}
-                        placeholder="เลขพัสดุ..."
-                        className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                        onChange={(e) => {
+                          setTrackingNo(e.target.value);
+                          if (trackingError) setTrackingError(null);
+                        }}
+                        aria-invalid={Boolean(trackingError)}
+                        aria-describedby={trackingError ? 'tracking-input-error' : undefined}
+                        placeholder="เลขพัสดุขนส่ง..."
+                        className={`flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white border rounded-xl focus:outline-none ${
+                          trackingError
+                            ? 'border-rose-400 focus:border-rose-600'
+                            : 'border-zinc-200 focus:border-zinc-900'
+                        }`}
                       />
                       <input
                         type="number"
@@ -2262,7 +2935,6 @@ ${trackStr}
                         value={shippingCostInput}
                         onChange={(e) => setShippingCostInput(e.target.value)}
                         placeholder="ค่าส่ง ฿"
-                        title="ค่าส่งจริงที่จ่ายขนส่ง (นำไปหักกำไรอัตโนมัติ)"
                         className="w-20 px-2.5 py-1.5 text-xs font-medium bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900 tabular-nums"
                       />
                       <button
@@ -2274,198 +2946,162 @@ ${trackStr}
                         {isSavingTracking ? '...' : 'บันทึก'}
                       </button>
                     </div>
+
+                    {trackingError && (
+                      <p
+                        id="tracking-input-error"
+                        role="alert"
+                        className="text-[11px] text-rose-600 font-medium"
+                      >
+                        {trackingError}
+                      </p>
+                    )}
+
+                    <div className="relative">
+                      <StickyNote className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={packingNotes}
+                        onChange={(e) => setPackingNotes(e.target.value)}
+                        placeholder="หมายเหตุการแพ็ก (เช่น ห่อสองชั้น / ใส่การ์ดพิเศษ)..."
+                        className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                      />
+                    </div>
                   </div>
 
-                  {/* Packaging Supplies Picker (Auto-deducted on Seal Box) */}
-                  {packagingItems.length > 0 && (
-                    <div className="p-3 bg-amber-50/70 rounded-2xl border border-amber-200/90 space-y-2.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-bold text-amber-950 flex items-center gap-1.5">
-                          <Box className="w-3.5 h-3.5 text-amber-600" />
-                          <span>แพ็คเกจจิ้งที่ใช้ (ตัดสต็อกตอนปิดกล่อง)</span>
-                        </span>
-                        <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
-                          เลือก {selectedPackagingSummary.count} ชิ้น (~฿
-                          {selectedPackagingSummary.totalCost.toFixed(2)})
+                  {/* STEP 3 ACTION PANEL */}
+                  {recordingState === 'recorded' ? (
+                    <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+                      <div className="flex items-center gap-2 text-emerald-900 font-semibold text-xs">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {isUploading
+                            ? 'ปิดกล่องแล้ว กำลังอัปโหลดคลิปขึ้นคลาวด์...'
+                            : uploadedPublicUrl
+                            ? 'บันทึกคลิปและซิงก์เข้าบิลเรียบร้อยแล้ว'
+                            : 'อัดคลิปเสร็จแล้ว (เก็บไว้ในเครื่องชั่วคราว)'}
                         </span>
                       </div>
-
-                      {/* Boxes (Single-pick toggle) */}
-                      {packagingBoxes.length > 0 && (
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-600 block">
-                            📦 กล่องพัสดุ:
-                          </span>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {packagingBoxes.map((b) => {
-                              const active = (selectedPackagingQtys[b.id] || 0) > 0;
-                              const outOfStock = (b.qty_on_hand || 0) <= 0;
-                              return (
-                                <button
-                                  key={b.id}
-                                  type="button"
-                                  disabled={outOfStock || packagingDeducted}
-                                  onClick={() => toggleBoxSelection(b.id)}
-                                  className={`p-2 rounded-xl border text-left transition text-[11px] disabled:opacity-40 ${
-                                    active
-                                      ? 'bg-amber-600 text-white border-amber-600 font-bold shadow-xs'
-                                      : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
-                                  }`}
-                                >
-                                  <div className="truncate font-semibold">
-                                    {b.name.replace('กล่องไปรษณีย์ฝาชน ', '').replace('กล่องไทยโทน ', '')}
-                                  </div>
-                                  <div
-                                    className={`text-[9px] mt-0.5 ${
-                                      active ? 'text-amber-100' : 'text-slate-400'
-                                    }`}
-                                  >
-                                    เหลือ {b.qty_on_hand} • ฿{Number(b.cost_price).toFixed(2)}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Bags & Thank-you Card (Stepper) */}
-                      {packagingAccessories.length > 0 && (
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-600 block">
-                            🃏 การ์ดขอบคุณ & ถุงซิป/ถุงฝากาว:
-                          </span>
-                          <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                            {packagingAccessories.map((acc) => {
-                              const qty = selectedPackagingQtys[acc.id] || 0;
-                              return (
-                                <div
-                                  key={acc.id}
-                                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] ${
-                                    qty > 0
-                                      ? 'bg-white border-amber-400 text-slate-900 font-semibold'
-                                      : 'bg-white/60 border-slate-200/80 text-slate-600'
-                                  }`}
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <p className="truncate">{acc.name}</p>
-                                    <p className="text-[9px] text-slate-400">
-                                      เหลือ {acc.qty_on_hand} • ฿{Number(acc.cost_price).toFixed(2)}
-                                    </p>
-                                  </div>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <button
-                                      type="button"
-                                      disabled={qty <= 0 || packagingDeducted}
-                                      onClick={() => adjustPackagingQty(acc.id, -1)}
-                                      className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold disabled:opacity-30"
-                                    >
-                                      -
-                                    </button>
-                                    <span className="w-5 text-center font-mono font-bold text-xs">
-                                      {qty}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        packagingDeducted || qty >= (acc.qty_on_hand || 0)
-                                      }
-                                      onClick={() => adjustPackagingQty(acc.id, 1)}
-                                      className="w-6 h-6 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold disabled:opacity-30"
-                                    >
-                                      +
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {packagingDeducted && (
-                        <p className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-lg">
-                          ✅ ตัดสต็อกแพ็คเกจจิ้งของกล่องนี้เรียบร้อยแล้ว
-                        </p>
-                      )}
+                      <button
+                        type="button"
+                        disabled={isUploading}
+                        onClick={handleReadyForNextParcel}
+                        className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        {isUploading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Box className="w-4 h-4" />
+                        )}
+                        <span>{isUploading ? 'รออัปโหลดให้เสร็จ...' : 'พร้อมแพ็กกล่องถัดไป'}</span>
+                      </button>
                     </div>
-                  )}
-
-                  {/* STEP 3 ACTION BOX: UNLOCKED ONLY WHEN ALL ITEMS VERIFIED */}
-                  {packingStep === 'STEP_3_SEAL_BOX' ? (
-                    <div className="p-4 bg-emerald-50 border-2 border-emerald-400 rounded-2xl space-y-3 animate-in fade-in">
-                      <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>ขั้นตอนที่ 3: สินค้าครบทุกชิ้นแล้ว พร้อมปิดกล่องพัสดุ!</span>
+                  ) : packingStep === 'STEP_3_SEAL_BOX' ? (
+                    <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-3">
+                      <div className="flex items-center gap-2 text-emerald-950 font-semibold text-xs">
+                        <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>สินค้าครบทุกชิ้นแล้ว พร้อมปิดกล่องพัสดุ</span>
                       </div>
                       <p className="text-[11px] text-emerald-800 leading-relaxed">
-                        โชว์การพันบับเบิ้ลและปิดเทปกล่องพัสดุหน้ากล้องให้เรียบร้อย จากนั้นกดยืนยันเพื่อหยุดอัดและอัปโหลดคลิปผูกกับบิลอัตโนมัติ
+                        พันบับเบิ้ลและปิดเทปกล่องหน้ากล้องให้เรียบร้อย จากนั้นกดยืนยันเพื่อหยุดอัด อัปโหลดคลิปขึ้น R2 และตัดสต็อกแพ็คเกจจิ้ง
                       </p>
                       <button
                         type="button"
+                        disabled={isSealing}
                         onClick={handleConfirmSealBox}
-                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm transition flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/25 active:scale-95"
+                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
-                        <CheckCheck className="w-4 h-4" />
-                        <span>✅ ยืนยันปิดกล่อง & เสร็จสิ้นการแพ็ก</span>
+                        {isSealing ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <CheckCheck className="w-4 h-4" />
+                        )}
+                        <span>{isSealing ? 'กำลังปิดกล่อง...' : 'ยืนยันปิดกล่อง & อัปโหลดคลิป'}</span>
                       </button>
                     </div>
                   ) : (
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-500 flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-purple-600 shrink-0" />
-                      <span>ปุ่มปิดกล่องจะปลดล็อคอัตโนมัติเมื่อสแกนสินค้าครบทุกชิ้น</span>
+                    <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-500 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-zinc-400 shrink-0" />
+                      <span className="tabular-nums">
+                        เหลืออีก {Math.max(0, totalPiecesCount - verifiedPiecesCount)} ชิ้น เพื่อปลดล็อคปุ่มปิดกล่อง
+                      </span>
                     </div>
                   )}
                 </div>
               )}
-            </div>
 
-            {/* Checklist Quality Reminders */}
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-2.5">
-              <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>คำแนะนำการตรวจเช็คหน้ากล้อง</span>
-              </span>
-              <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4">
-                <li>ส่องไฟหมุนหิน 360° ให้เห็นเนื้อผลึกชัดเจนในคลิป</li>
-                <li>สแกนบาร์โค้ดป้ายหินให้ติดเสียง Beep ยืนยันทีละชิ้น</li>
-                <li>พันบับเบิ้ลหนา 3-4 ชั้น ใส่การ์ดขอบคุณก่อนปิดกล่อง</li>
-              </ul>
+              {/* Quick Pack Single Stone Seal Panel */}
+              {!selectedOrder && selectedSku && (
+                <div className="space-y-3">
+                  {packagingItems.length > 0 && (
+                    <PackagingCardsPicker
+                      boxes={packagingBoxes}
+                      accessories={packagingAccessories}
+                      selectedQtys={selectedPackagingQtys}
+                      selectedCount={selectedPackagingSummary.count}
+                      selectedTotalCost={selectedPackagingSummary.totalCost}
+                      deducted={packagingDeducted}
+                      onToggleBox={toggleBoxSelection}
+                      onAdjustAccessory={adjustPackagingQty}
+                    />
+                  )}
+                  {recordingState === 'recording' ? (
+                    <button
+                      type="button"
+                      disabled={isSealing}
+                      onClick={handleConfirmSealBox}
+                      className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-1.5"
+                    >
+                      <CheckCheck className="w-4 h-4" />
+                      <span>ยืนยันปิดกล่อง &amp; หยุดบันทึก</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={handleReadyForNextParcel}
+                      className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs transition"
+                    >
+                      พร้อมแพ็กกล่องถัดไป
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
+          </aside>
         </div>
-      </div>
 
-      {/* ========================================================= */}
-      {/* 3. RECENT PACKING RECORDS & TRACKING SEARCH INDEX         */}
-      {/* ========================================================= */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+        {/* Packing Video Archive */}
+        <section className="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-100">
             <div>
-              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-purple-600" />
-                <span>คลังประวัติวิดีโอแพ็กของ (Order & Tracking Video Logs)</span>
-              </h3>
-              <p className="text-xs text-slate-500">
-                วิดีโอทุกคลิปถูกผูกชื่อไฟล์และค้นหาได้ทันทีด้วยเลข Tracking, เลข Order หรือชื่อลูกค้า
+              <h2 className="font-semibold text-base text-zinc-900 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-zinc-500" />
+                <span>คลังประวัติวิดีโอแพ็คของ</span>
+                <span className="text-xs font-medium text-zinc-500 tabular-nums">
+                  ({packingRecords.length})
+                </span>
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                ค้นหาหลักฐานการแพ็กด้วยเลข Tracking, รหัสบิล, SKU หรือชื่อลูกค้า
               </p>
             </div>
 
-            {/* Search by Tracking No or Order ID */}
             <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="ค้นหาด้วยเลข Tracking หรือ Order ID..."
+                placeholder="ค้นหาเลข Tracking, รหัสบิล หรือชื่อลูกค้า..."
                 value={searchHistoryQuery}
                 onChange={(e) => setSearchHistoryQuery(e.target.value)}
-                className="w-full pl-10 pr-8 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full pl-10 pr-8 py-2 text-xs sm:text-sm bg-zinc-50 border border-zinc-200 rounded-xl outline-none focus:bg-white focus:border-zinc-900"
               />
               {searchHistoryQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchHistoryQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  aria-label="ล้างคำค้นหาประวัติ"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2474,13 +3110,15 @@ ${trackStr}
           </div>
 
           {filteredPackingRecords.length === 0 ? (
-            <div className="text-center py-12 text-slate-400 space-y-2">
-              <Package className="w-10 h-10 mx-auto text-slate-300 stroke-1" />
-              <p className="text-sm font-semibold text-slate-600">
-                {searchHistoryQuery ? `ไม่พบคลิปที่ตรงกับ "${searchHistoryQuery}"` : 'ยังไม่มีคลิปบันทึกการแพ็กในระบบ'}
+            <div className="text-center py-12 text-zinc-400 space-y-2">
+              <Package className="w-9 h-9 mx-auto text-zinc-300 stroke-[1.5]" />
+              <p className="text-sm font-medium text-zinc-600">
+                {searchHistoryQuery
+                  ? `ไม่พบคลิปที่ตรงกับ "${searchHistoryQuery}"`
+                  : 'ยังไม่มีคลิปบันทึกการแพ็กในระบบ'}
               </p>
-              <p className="text-xs text-slate-400">
-                เมื่อสแกนเปิดกล่องและแพ็กของเสร็จ รายการจะถูกบันทึกและแสดงที่นี่ทันที
+              <p className="text-xs text-zinc-400">
+                เมื่อแพ็กของและปิดกล่องเสร็จ รายการคลิปจะแสดงที่นี่ทันที
               </p>
             </div>
           ) : (
@@ -2489,17 +3127,57 @@ ${trackStr}
                 const trackUpper = (rec.tracking_no || '').toUpperCase();
                 const isValidTracking =
                   Boolean(rec.tracking_no) && !/^(GIFT|STN|PKG|INV|PROP)-/.test(trackUpper);
+                const isCloud = rec.video_url.startsWith('http');
                 return (
                   <div
                     key={rec.id}
-                    className="p-4 rounded-2xl bg-white border border-zinc-200 hover:border-zinc-300 transition space-y-3 flex flex-col justify-between"
+                    className="p-4 rounded-2xl bg-white border border-zinc-200 hover:border-zinc-400 transition space-y-3 flex flex-col justify-between"
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-mono font-semibold text-zinc-900 bg-zinc-100 px-2.5 py-1 rounded-lg">
                           {rec.order_no || rec.sku || 'PACK'}
                         </span>
-                        <span className="text-[11px] text-zinc-400 shrink-0 tabular-nums">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {rec.duration_seconds > 0 && (
+                            <span className="text-[10px] font-mono text-zinc-500 bg-zinc-100 px-1.5 py-0.5 rounded tabular-nums">
+                              {formatTime(rec.duration_seconds)}
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                              isCloud
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            }`}
+                            title={
+                              isCloud
+                                ? 'เก็บอยู่บน Cloudflare R2'
+                                : 'ไฟล์ชั่วคราวในเบราว์เซอร์ ยังไม่ขึ้นคลาวด์'
+                            }
+                          >
+                            {isCloud ? (
+                              <Cloud className="w-3 h-3" />
+                            ) : (
+                              <CloudOff className="w-3 h-3" />
+                            )}
+                            <span>{isCloud ? 'R2' : 'Local'}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 font-mono min-w-0">
+                          <Truck className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                          {isValidTracking ? (
+                            <span className="font-medium text-emerald-700 truncate">
+                              {rec.tracking_no}
+                            </span>
+                          ) : (
+                            <span className="text-zinc-400">ยังไม่ระบุเลขพัสดุ</span>
+                          )}
+                        </div>
+                        <span className="text-zinc-400 shrink-0 tabular-nums">
                           {new Date(rec.packed_at).toLocaleString('th-TH', {
                             day: 'numeric',
                             month: 'short',
@@ -2507,17 +3185,6 @@ ${trackStr}
                             minute: '2-digit',
                           })}
                         </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                        <Truck className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                        {isValidTracking ? (
-                          <span className="font-medium text-emerald-700">
-                            เลขพัสดุ: {rec.tracking_no}
-                          </span>
-                        ) : (
-                          <span className="text-zinc-400">ยังไม่ระบุเลขพัสดุ</span>
-                        )}
                       </div>
 
                       <div className="text-xs space-y-0.5 pt-1">
@@ -2528,8 +3195,7 @@ ${trackStr}
                       </div>
                     </div>
 
-                    {/* Actions for this record */}
-                    <div className="flex items-center gap-2 pt-3 border-t border-zinc-100">
+                    <div className="flex items-center gap-1.5 pt-3 border-t border-zinc-100">
                       <button
                         type="button"
                         onClick={() => setPreviewVideoModalUrl(rec.video_url)}
@@ -2542,36 +3208,34 @@ ${trackStr}
                       <button
                         type="button"
                         onClick={() => handleCopyIgMessage(rec)}
-                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition"
-                        title="คัดลอกข้อความทักหาลูกค้าใน IG"
+                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:border-zinc-400 transition"
+                        title="คัดลอกข้อความส่งลูกค้า IG"
+                        aria-label="คัดลอกข้อความส่งลูกค้า IG"
                       >
                         <Share2 className="w-3.5 h-3.5" />
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(rec.video_url);
-                          showToast('📋 คัดลอกลิงก์วิดีโอแล้ว!');
-                        }}
-                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition"
-                        title="คัดลอกลิงก์วิดีโอ"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
+                      {isCloud && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(rec.video_url);
+                            showToast('คัดลอกลิงก์วิดีโอแล้ว');
+                          }}
+                          className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 hover:border-zinc-400 transition"
+                          title="คัดลอกลิงก์วิดีโอ"
+                          aria-label="คัดลอกลิงก์วิดีโอ"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm('ยืนยันลบรายการบันทึกนี้?')) {
-                            const next = packingRecords.filter((r) => r.id !== rec.id);
-                            setPackingRecords(next);
-                            localStorage.setItem(LS_PACKING_RECORDS, JSON.stringify(next));
-                            showToast('ลบรายการสำเร็จ');
-                          }
-                        }}
-                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        onClick={() => handleDeletePackingRecord(rec)}
+                        className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-400 hover:text-rose-600 hover:border-rose-300 hover:bg-rose-50 transition"
                         title="ลบรายการ"
+                        aria-label="ลบรายการบันทึกคลิป"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -2581,77 +3245,81 @@ ${trackStr}
               })}
             </div>
           )}
-        </div>
+        </section>
       </main>
 
       {/* Video Preview Modal */}
       {previewVideoModalUrl && (
         <div
           onClick={() => setPreviewVideoModalUrl(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-slate-900 rounded-3xl overflow-hidden shadow-2xl border border-slate-800 space-y-3 p-4"
+            className="w-full max-w-2xl bg-zinc-900 rounded-2xl overflow-hidden border border-zinc-800 space-y-3 p-4"
           >
-            <div className="flex items-center justify-between text-white pb-2 border-b border-slate-800">
-              <span className="font-bold text-sm flex items-center gap-2">
-                <Video className="w-4 h-4 text-purple-400" />
+            <div className="flex items-center justify-between text-white pb-2 border-b border-zinc-800">
+              <span className="font-semibold text-sm flex items-center gap-2">
+                <Video className="w-4 h-4 text-emerald-400" />
                 <span>คลิปวิดีโอหลักฐานการแพ็กสินค้า</span>
               </span>
               <button
                 type="button"
                 onClick={() => setPreviewVideoModalUrl(null)}
-                className="p-1 rounded-full text-slate-400 hover:text-white"
+                aria-label="ปิดตัวอย่างวิดีโอ"
+                className="p-1 rounded-lg text-zinc-400 hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="aspect-video bg-black rounded-2xl overflow-hidden">
-              <video src={previewVideoModalUrl} controls autoPlay className="w-full h-full object-contain" />
+            <div className="aspect-video bg-black rounded-xl overflow-hidden">
+              <video
+                src={previewVideoModalUrl}
+                controls
+                autoPlay
+                className="w-full h-full object-contain"
+              />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(previewVideoModalUrl);
-                  showToast('📋 คัดลอกลิงก์วิดีโอแล้ว!');
-                }}
-                className="px-4 py-2 rounded-xl bg-purple-600 text-white font-bold text-xs hover:bg-purple-700 transition flex items-center gap-1.5"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>คัดลอกลิงก์</span>
-              </button>
-            </div>
+            {previewVideoModalUrl.startsWith('http') && (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(previewVideoModalUrl);
+                    showToast('คัดลอกลิงก์วิดีโอแล้ว');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>คัดลอกลิงก์</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* Remote Mobile Camera QR Pairing Modal */}
       {showRemoteQrModal && remoteRoomId && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
+        <div className="fixed inset-0 z-50 bg-zinc-950/75 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md border border-zinc-200 overflow-hidden">
+            <div className="p-4 bg-zinc-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
                 <Smartphone className="w-5 h-5 text-emerald-400" />
                 <div>
-                  <h3 className="font-bold text-sm sm:text-base">เชื่อมต่อกล้องมือถือผ่านเว็บ</h3>
-                  <p className="text-[11px] text-slate-300">
-                    ไม่ต้องใช้ Apple ID เดียวกัน • ไม่ต้องลงแอปเพิ่ม
+                  <h3 className="font-semibold text-sm">เชื่อมต่อกล้องมือถือผ่านเว็บ</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    สแกน QR เพื่อส่งภาพสดเข้าหน้าแพ็คของทันที
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setShowRemoteQrModal(false);
-                  if (remoteCameraStatus !== 'connected') {
-                    stopRemoteCameraSession();
-                  }
-                }}
-                className="p-1.5 rounded-full hover:bg-white/10"
+                aria-label="ปิดหน้าต่าง QR"
+                onClick={() => setShowRemoteQrModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2669,28 +3337,28 @@ ${trackStr}
                 )}`;
                 return (
                   <>
-                    <div className="inline-block p-3 bg-white border-2 border-slate-200 rounded-2xl shadow-sm">
+                    <div className="inline-block p-3 bg-white border border-zinc-200 rounded-2xl">
                       <img src={qrSrc} alt="QR Remote Camera" className="w-48 h-48 mx-auto" />
                     </div>
-                    <div className="space-y-1">
-                      <p className="text-xs font-bold text-slate-800">
+                    <div className="space-y-1 text-xs">
+                      <p className="font-semibold text-zinc-900">
                         1. เปิดกล้องมือถือสแกน QR Code ด้านบน
                       </p>
-                      <p className="text-xs text-slate-500">
-                        2. กดปุ่ม <span className="font-bold text-purple-700">&quot;เปิดกล้อง &amp; ส่งภาพเข้าคอม&quot;</span> บนมือถือ
+                      <p className="text-zinc-500">
+                        2. กดปุ่ม &quot;เปิดกล้อง &amp; ส่งภาพเข้าคอม&quot; บนมือถือ
                       </p>
                     </div>
-                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 font-semibold flex items-center justify-center gap-2">
+                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium flex items-center justify-center gap-2">
                       <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
-                      <span>กำลังรอสัญญาณจากมือถือ (ห้อง {remoteRoomId})...</span>
+                      <span>รอสัญญาณจากมือถือ (ห้อง {remoteRoomId})...</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(camUrl);
-                        showToast('📋 คัดลอกลิงก์กล้องมือถือแล้ว');
+                        showToast('คัดลอกลิงก์กล้องมือถือแล้ว');
                       }}
-                      className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                      className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-semibold text-xs flex items-center justify-center gap-1.5 transition"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>คัดลอกลิงก์ไปเปิดในมือถือ</span>
@@ -2709,220 +3377,13 @@ ${trackStr}
         onClose={() => setLabelModalOrder(null)}
       />
 
-      {/* Card Picker Modal: Add Freebies & Stands into Box */}
-      {showExtraBoxPickerModal && selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
-            <div className="px-5 py-4 bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
-                  <Gift className="w-5 h-5 text-emerald-300" />
-                  <span>เลือกของแถม / ขาตั้งใส่ลงกล่อง</span>
-                </h3>
-                <p className="text-[11px] text-emerald-100/90 mt-0.5">
-                  บิล {selectedOrder.order_no} • ระบบจะตัดสต็อกและนำต้นทุนไปคำนวณในบิลให้อัตโนมัติ
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowExtraBoxPickerModal(false)}
-                className="p-2 rounded-full hover:bg-white/10 text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 space-y-3 border-b border-slate-100 shrink-0">
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setExtraPickerTab('STONE_FREEBIE')}
-                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
-                    extraPickerTab === 'STONE_FREEBIE'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <Gem className="w-3.5 h-3.5" />
-                  <span>หินของแถม ({extraCatalog.STONE_FREEBIE.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExtraPickerTab('GIFT_NON_STONE')}
-                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
-                    extraPickerTab === 'GIFT_NON_STONE'
-                      ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <Gift className="w-3.5 h-3.5" />
-                  <span>ของแถม ({extraCatalog.GIFT_NON_STONE.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExtraPickerTab('STAND')}
-                  className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 ${
-                    extraPickerTab === 'STAND'
-                      ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>ขาตั้ง ({extraCatalog.STAND.length})</span>
-                </button>
-              </div>
-
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={extraPickerSearch}
-                  onChange={(e) => setExtraPickerSearch(e.target.value)}
-                  placeholder="ค้นหา SKU, ชื่อรายการ หรือหมวดหมู่..."
-                  className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-5 overflow-y-auto flex-1 bg-slate-50/70">
-              {filteredExtraCatalog.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-sm">
-                  ไม่มีรายการคงเหลือในหมวดนี้
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {filteredExtraCatalog.map((item) => {
-                    const qty = extraPickerQtys[item.id] || 0;
-                    const maxQty = Number(item.qty_on_hand) || 0;
-                    const selected = qty > 0;
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => {
-                          if (qty === 0) adjustExtraPickerQty(item, 1);
-                        }}
-                        className={`rounded-2xl border p-3 bg-white transition flex flex-col justify-between gap-2.5 cursor-pointer ${
-                          selected
-                            ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm'
-                            : 'border-slate-200 hover:border-emerald-300'
-                        }`}
-                      >
-                        <div className="flex gap-2.5 items-start">
-                          <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
-                            {item.r2_thumbnail_url ? (
-                              <img
-                                src={item.r2_thumbnail_url}
-                                alt={item.name}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : extraPickerTab === 'STAND' ? (
-                              <Layers className="w-6 h-6 text-purple-400" />
-                            ) : extraPickerTab === 'STONE_FREEBIE' ? (
-                              <Gem className="w-6 h-6 text-emerald-400" />
-                            ) : (
-                              <Gift className="w-6 h-6 text-teal-400" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 truncate">
-                                {item.sku}
-                              </span>
-                              <span className="text-[10px] font-bold text-slate-500 shrink-0">
-                                เหลือ {maxQty}
-                              </span>
-                            </div>
-                            <h4 className="text-xs font-bold text-slate-900 mt-1 line-clamp-2">
-                              {item.name}
-                            </h4>
-                            <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                              {item.stone_type || '-'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div
-                          className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <span className="text-[11px] font-bold text-slate-700">
-                            ต้นทุน ฿{formatUnitCost(item.cost_price)}
-                          </span>
-                          {qty === 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => adjustExtraPickerQty(item, 1)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px] transition"
-                            >
-                              + เลือก
-                            </button>
-                          ) : (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => adjustExtraPickerQty(item, -1)}
-                                className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="min-w-[1.5rem] text-center text-xs font-black text-emerald-700">
-                                {qty}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={qty >= maxQty}
-                                onClick={() => adjustExtraPickerQty(item, 1)}
-                                className="w-7 h-7 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 flex items-center justify-center disabled:opacity-40"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="px-5 py-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-              <div className="text-xs font-bold text-slate-700">
-                เลือกแล้ว{' '}
-                <span className="text-emerald-700">{selectedExtraSummary.count} ชิ้น</span>{' '}
-                • คิดต้นทุนเพิ่ม{' '}
-                <span className="text-rose-600">
-                  +฿{selectedExtraSummary.totalCost.toFixed(2)}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowExtraBoxPickerModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="button"
-                  disabled={isSavingExtraItems || selectedExtraSummary.count === 0}
-                  onClick={handleConfirmAddExtraItems}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm disabled:opacity-40 transition"
-                >
-                  {isSavingExtraItems
-                    ? 'กำลังบันทึก...'
-                    : 'ยืนยันใส่ลงกล่อง & คิดต้นทุน'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Floating Toast Notification */}
+      {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-8 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 text-xs sm:text-sm font-semibold border border-slate-800 animate-in fade-in slide-in-from-bottom-2">
-          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-8 right-6 z-50 bg-zinc-900 text-white px-4 py-3 rounded-xl flex items-center gap-2 text-xs sm:text-sm font-medium border border-zinc-800 shadow-lg"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
