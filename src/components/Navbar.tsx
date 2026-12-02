@@ -22,6 +22,7 @@ import {
   Megaphone,
   Lock,
   Layers,
+  Ruler,
   type LucideIcon,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -86,6 +87,15 @@ export default function Navbar() {
           mobileLabel: 'รับเข้า',
           sublabel: 'ลงทะเบียน & บาร์โค้ด',
           icon: PlusCircle,
+          isSubItem: true,
+        },
+        {
+          href: '/measure',
+          label: 'วัดขนาดหินด้วยกล้อง',
+          mobileLabel: 'วัดขนาด',
+          sublabel: 'ArUco Homography + A–B',
+          badge: 'Beta',
+          icon: Ruler,
           isSubItem: true,
         },
         {
@@ -465,7 +475,7 @@ export default function Navbar() {
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe">
         <div className="grid grid-cols-8 h-16 px-0.5">
           {flatNavLinks
-            .filter((l) => l.href !== '/settings')
+            .filter((l) => l.href !== '/settings' && l.href !== '/measure')
             .map((link) => {
             const Icon = link.icon;
             const isActive = pathname === link.href;

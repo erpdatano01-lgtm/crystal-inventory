@@ -37,3 +37,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# reference repos & python cv-service env
+/_refs/
+/cv-service/.venv/
+/cv-service/weights/
+**/__pycache__/
+*.pyc
+

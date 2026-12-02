@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "cv": "cv-service/.venv/bin/uvicorn main:app --app-dir cv-service --host 0.0.0.0 --port 8765 --reload",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"
