@@ -5,6 +5,7 @@ import Navbar from '@/components/Navbar';
 import ManualCaliperCanvas, { computeLineMm } from '@/components/measure/ManualCaliperCanvas';
 import ArucoPrintSheetModal from '@/components/measure/ArucoPrintSheetModal';
 import CameraCaptureModal from '@/components/measure/CameraCaptureModal';
+import RealtimeCameraScanner from '@/components/measure/RealtimeCameraScanner';
 import { downloadArucoPngClient } from '@/lib/arucoMarker';
 import {
   ArucoDictionary,
@@ -114,6 +115,7 @@ export default function StoneMeasurePage() {
   // Modals
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
+  const [showRealtimeScanner, setShowRealtimeScanner] = useState(false);
 
   const checkHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -340,6 +342,10 @@ export default function StoneMeasurePage() {
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900">
                   วัดขนาดหินด้วยกล้อง
                 </h1>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span>Real-Time AR พร้อมใช้งาน</span>
+                </span>
                 <button
                   type="button"
                   onClick={checkHealth}
@@ -347,31 +353,31 @@ export default function StoneMeasurePage() {
                     checkingHealth
                       ? 'bg-zinc-100 text-zinc-500 border-zinc-200'
                       : health.online
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : 'bg-zinc-100 text-zinc-600 border-zinc-200 hover:bg-zinc-200/70'
                   }`}
-                  title="คลิกเพื่อตรวจสอบสถานะ Python CV Engine อีกครั้ง"
+                  title="คลิกเพื่อตรวจสอบสถานะ Python CV Engine (สำหรับภาพนิ่งความละเอียดสูง)"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       checkingHealth
                         ? 'bg-zinc-400'
                         : health.online
-                        ? 'bg-emerald-500'
-                        : 'bg-rose-500'
+                        ? 'bg-purple-600'
+                        : 'bg-zinc-400'
                     }`}
                   />
                   <span>
                     {checkingHealth
-                      ? 'กำลังตรวจ CV Engine...'
+                      ? 'ตรวจ Python CV...'
                       : health.online
-                      ? `CV Engine พร้อมใช้งาน (OpenCV ${health.opencv_version || ''})`
-                      : 'CV Engine ออฟไลน์ — คลิกเช็กใหม่'}
+                      ? `Python CV Pro (OpenCV ${health.opencv_version || ''})`
+                      : 'โหมดบนอุปกรณ์ (On-Device)'}
                   </span>
                 </button>
               </div>
               <p className="text-sm text-zinc-500 mt-1">
-                เทียบสเกลและดัดภาพตรง Top-Down ด้วย ArUco Homography รองรับภาพความละเอียดสูงจาก iPhone 15 และโหมดลากจุดวัดมือ A–B
+                สแกนกล้องสด iPhone วัดขนาดพร้อมเส้น AR แบบเรียลไทม์ หรืออัปโหลดภาพความละเอียดสูงเพื่อดัด Top-Down และลากปรับจุด A–B
               </p>
             </div>
 
@@ -386,11 +392,11 @@ export default function StoneMeasurePage() {
               </button>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => setShowRealtimeScanner(true)}
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs sm:text-sm font-medium transition"
               >
-                <Upload className="w-4 h-4" />
-                <span>อัปโหลดรูปหิน</span>
+                <ScanLine className="w-4 h-4" />
+                <span>สแกนกล้องสด (Real-Time)</span>
               </button>
             </div>
           </header>
@@ -486,11 +492,11 @@ export default function StoneMeasurePage() {
 
                     <button
                       type="button"
-                      onClick={() => setShowCameraModal(true)}
-                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-100 transition"
+                      onClick={() => setShowRealtimeScanner(true)}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 transition"
                     >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>เปิดกล้อง</span>
+                      <ScanLine className="w-3.5 h-3.5" />
+                      <span>สแกนกล้องสด</span>
                     </button>
 
                     <button
@@ -531,40 +537,41 @@ export default function StoneMeasurePage() {
                       <ScanLine className="w-6 h-6" />
                     </div>
                     <h2 className="mt-4 text-base sm:text-lg font-semibold text-zinc-900">
-                      อัปโหลดรูปความละเอียดสูง หรือถ่ายภาพก้อนหิน
+                      เปิดกล้องสแกนวัดขนาดแบบ Real-Time หรืออัปโหลดรูปหิน
                     </h2>
                     <p className="mt-1.5 text-sm text-zinc-500 max-w-md mx-auto">
-                      รองรับไฟล์ JPG, PNG, WebP และ HEIC จาก iPhone 15 โดยตรง วางแผ่น ArUco Marker ({markerSizeMm} mm) แบนราบข้างก้อนหินก่อนถ่าย
+                      วางแผ่น ArUco Marker ({markerSizeMm} mm) แบนราบข้างก้อนหิน แล้วส่องกล้อง iPhone เพื่อดูเส้นวัดขนาดสดทันที หรืออัปโหลดภาพความละเอียดสูง (JPG/HEIC)
                     </p>
 
                     <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => fileInputRef.current?.click()}
+                        onClick={() => setShowRealtimeScanner(true)}
                         className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-sm font-medium transition"
                       >
-                        <Upload className="w-4 h-4" />
-                        <span>เลือกรูปจากเครื่อง / iPhone</span>
+                        <ScanLine className="w-4 h-4" />
+                        <span>เปิดกล้องสแกนสด (Real-Time AR)</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => setShowCameraModal(true)}
+                        onClick={() => fileInputRef.current?.click()}
                         className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-sm font-medium transition"
                       >
-                        <Camera className="w-4 h-4" />
-                        <span>เปิดกล้องถ่ายภาพ</span>
+                        <Upload className="w-4 h-4" />
+                        <span>อัปโหลดรูปจาก iPhone</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={handleLoadDemoSample}
-                        disabled={!health.online}
-                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 disabled:opacity-45 text-sm font-medium transition"
-                      >
-                        <Sparkles className="w-4 h-4" />
-                        <span>ทดสอบด้วยภาพตัวอย่าง (เอียง ~22°)</span>
-                      </button>
+                      {health.online && (
+                        <button
+                          type="button"
+                          onClick={handleLoadDemoSample}
+                          className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 text-sm font-medium transition"
+                        >
+                          <Sparkles className="w-4 h-4" />
+                          <span>ทดสอบภาพตัวอย่าง (เอียง ~22°)</span>
+                        </button>
+                      )}
                     </div>
 
                     {/* Concise 3-step accuracy guide */}
@@ -1119,11 +1126,23 @@ export default function StoneMeasurePage() {
         defaultDictionary={printModalDict}
       />
 
-      {/* Live Camera Capture Modal */}
+      {/* Live Camera Capture Modal (Still Photo Fallback) */}
       <CameraCaptureModal
         isOpen={showCameraModal}
         onClose={() => setShowCameraModal(false)}
         onCaptureFile={(file) => handleSelectFile(file)}
+      />
+
+      {/* Fullscreen iPhone Real-Time AR Camera Scanner */}
+      <RealtimeCameraScanner
+        isOpen={showRealtimeScanner}
+        onClose={() => setShowRealtimeScanner(false)}
+        markerSizeMm={markerSizeMm}
+        onChangeMarkerSizeMm={setMarkerSizeMm}
+        dictionary={dictionary}
+        sensitivity={sensitivity}
+        onChangeSensitivity={setSensitivity}
+        onCaptureToWorkspace={health.online ? ({ file }) => handleSelectFile(file) : undefined}
       />
     </div>
   );

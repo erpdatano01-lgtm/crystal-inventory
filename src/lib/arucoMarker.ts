@@ -10,7 +10,7 @@
 export type PrintableArucoDict = 'DICT_4X4_50' | 'DICT_5X5_50';
 
 // Row-major packed bits (1 = white, 0 = black) for inner NxN data cells
-const ARUCO_BITS: Record<PrintableArucoDict, readonly number[]> = {
+export const ARUCO_BITS: Record<PrintableArucoDict, readonly number[]> = {
   DICT_4X4_50: [
     46386, 3994, 13101, 39238, 21662, 31181, 40494, 50418, 65242, 53078,
     63889, 4519, 3767, 10767, 9393, 9790, 18021, 26112, 27742, 30383,
