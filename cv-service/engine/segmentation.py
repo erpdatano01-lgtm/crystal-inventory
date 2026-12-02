@@ -101,32 +101,35 @@ def _estimate_background_lab(
     marker_excl: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Estimate dominant tabletop background color & spread in CIELAB space by sampling
-    pixels along the valid frame perimeter and around the marker (excluding marker itself).
+    Estimate dominant tabletop/paper surface color & spread in CIELAB space.
+    Prioritizes the clean halo ring immediately surrounding the ArUco marker card
+    so outer frame borders (e.g., green cutting mats or wooden desks outside an A4
+    sheet) do not pollute background statistics.
     """
-    h, w = valid_mask.shape
-    sample_mask = np.zeros((h, w), dtype=np.uint8)
-
-    # Ring near the valid interior boundary (eroded border band)
-    eroded = cv2.erode(valid_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (45, 45)))
-    ring = cv2.subtract(valid_mask, eroded)
-    sample_mask = cv2.bitwise_or(sample_mask, ring)
-
-    # Also sample a halo outside the marker exclusion box (table surface next to marker)
-    halo_outer = cv2.dilate(marker_excl, cv2.getStructuringElement(cv2.MORPH_RECT, (35, 35)))
+    # Sample a halo outside the marker exclusion box (surface right next to marker)
+    halo_outer = cv2.dilate(marker_excl, cv2.getStructuringElement(cv2.MORPH_RECT, (85, 85)))
     halo = cv2.subtract(halo_outer, marker_excl)
     halo = cv2.bitwise_and(halo, valid_mask)
-    sample_mask = cv2.bitwise_or(sample_mask, halo)
-    sample_mask = cv2.bitwise_and(sample_mask, cv2.bitwise_not(marker_excl))
+    halo = cv2.bitwise_and(halo, cv2.bitwise_not(marker_excl))
 
-    ys, xs = np.where(sample_mask > 0)
+    ys, xs = np.where(halo > 0)
+    if len(ys) < 300:
+        eroded = cv2.erode(valid_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (45, 45)))
+        ring = cv2.subtract(valid_mask, eroded)
+        fallback_mask = cv2.bitwise_and(ring, cv2.bitwise_not(marker_excl))
+        ys, xs = np.where(fallback_mask > 0)
     if len(ys) < 100:
         ys, xs = np.where(cv2.bitwise_and(valid_mask, cv2.bitwise_not(marker_excl)) > 0)
 
     samples = lab_img[ys, xs].astype(np.float32)
     median_lab = np.median(samples, axis=0)
     mad_lab = np.median(np.abs(samples - median_lab), axis=0) + 1e-3
-    std_est = np.maximum(mad_lab * 1.4826, np.array([6.0, 3.5, 3.5], dtype=np.float32))
+    # Cap std so dappled sunlight streaks on paper never blind stone segmentation
+    std_est = np.clip(
+        mad_lab * 1.4826,
+        np.array([6.0, 3.5, 3.5], dtype=np.float32),
+        np.array([22.0, 14.0, 14.0], dtype=np.float32),
+    )
     return median_lab, std_est
 
 

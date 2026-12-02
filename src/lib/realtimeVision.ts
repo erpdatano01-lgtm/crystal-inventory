@@ -1018,30 +1018,55 @@ export function segmentAndMeasureStoneRealtime(
     }
   }
 
-  // Estimate tabletop background RGB (median + MAD) from frame border ring & halo outside marker card
+  // Estimate tabletop/paper background ONLY from the clean halo around the ArUco marker
+  // (avoids polluting background stats with cutting mats / wood desks at the outer frame borders!)
   const bgRs: number[] = [];
   const bgGs: number[] = [];
   const bgBs: number[] = [];
-  const borderBand = Math.max(6, Math.round(Math.min(sw, sh) * 0.08));
-  const haloPad = padMm + Math.min(sMm * 0.3, 12.0);
+  const edgeMargin = Math.max(4, Math.round(Math.min(sw, sh) * 0.05));
+  const haloPad = padMm + Math.max(26.0, sMm * 0.95);
   const haloLo = -haloPad;
   const haloHi = sMm + haloPad;
 
-  for (let y = 0; y < sh; y += 2) {
+  // Precompute luminance & chroma arrays on the compact seg grid
+  const sY = new Float32Array(sw * sh);
+  const sCb = new Float32Array(sw * sh);
+  const sCr = new Float32Array(sw * sh);
+
+  for (let y = 0; y < sh; y++) {
     const oy = Math.min(h - 1, Math.floor((y + 0.5) * invScaleY));
     const row = y * sw;
-    for (let x = 0; x < sw; x += 2) {
+    for (let x = 0; x < sw; x++) {
       const idx = row + x;
-      if (excluded[idx] === 1) continue;
-      const isBorder =
-        x < borderBand || x >= sw - borderBand || y < borderBand || y >= sh - borderBand;
-      let isHalo = false;
-      if (!isBorder) {
-        const ox = Math.min(w - 1, Math.floor((x + 0.5) * invScaleX));
-        const mm = applyHomography(H_px_to_mm, ox, oy);
-        isHalo = mm.x >= haloLo && mm.x <= haloHi && mm.y >= haloLo && mm.y <= haloHi;
+      const r = sR[idx], g = sG[idx], b = sB[idx];
+      const yv = 0.299 * r + 0.587 * g + 0.114 * b;
+      sY[idx] = yv;
+      sCb[idx] = b - yv;
+      sCr[idx] = r - yv;
+
+      if ((x & 1) === 0 && (y & 1) === 0 && excluded[idx] === 0) {
+        const insideSafeFrame =
+          x >= edgeMargin && x < sw - edgeMargin && y >= edgeMargin && y < sh - edgeMargin;
+        if (insideSafeFrame) {
+          const ox = Math.min(w - 1, Math.floor((x + 0.5) * invScaleX));
+          const mm = applyHomography(H_px_to_mm, ox, oy);
+          if (mm.x >= haloLo && mm.x <= haloHi && mm.y >= haloLo && mm.y <= haloHi) {
+            bgRs.push(r);
+            bgGs.push(g);
+            bgBs.push(b);
+          }
+        }
       }
-      if (isBorder || isHalo) {
+    }
+  }
+
+  // Fallback if marker sits right at the frame edge: sample interior safe region
+  if (bgRs.length < 25) {
+    for (let y = edgeMargin; y < sh - edgeMargin; y += 3) {
+      const row = y * sw;
+      for (let x = edgeMargin; x < sw - edgeMargin; x += 3) {
+        const idx = row + x;
+        if (excluded[idx] === 1) continue;
         bgRs.push(sR[idx]);
         bgGs.push(sG[idx]);
         bgBs.push(sB[idx]);
@@ -1049,61 +1074,121 @@ export function segmentAndMeasureStoneRealtime(
     }
   }
 
-  if (bgRs.length < 30) return null;
+  if (bgRs.length < 20) return null;
 
-  const medianAndStd = (arr: number[]): [number, number] => {
+  const medianAndStd = (arr: number[], minStd: number, maxStd: number): [number, number] => {
     arr.sort((a, b) => a - b);
     const med = arr[arr.length >> 1];
     const devs = arr.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
     const mad = devs[devs.length >> 1];
-    return [med, Math.max(mad * 1.4826, 7.0)];
+    const est = Math.max(minStd, Math.min(maxStd, mad * 1.4826));
+    return [med, est];
   };
 
-  const [bgR, stdR] = medianAndStd(bgRs);
-  const [bgG, stdG] = medianAndStd(bgGs);
-  const [bgB, stdB] = medianAndStd(bgBs);
-
-  // Foreground mask using perceptual chroma-boosted RGB distance from tabletop
-  const sensClamped = Math.max(0.15, Math.min(0.9, sensitivity));
-  const distThresh = 5.0 - 3.1 * sensClamped; // higher sensitivity -> lower threshold
-  const fg = new Uint8Array(sw * sh);
+  // Cap std so dappled sunlight stripes on paper never blind foreground detection
+  const [bgR, stdR] = medianAndStd(bgRs, 8.0, 22.0);
+  const [bgG, stdG] = medianAndStd(bgGs, 8.0, 22.0);
+  const [bgB, stdB] = medianAndStd(bgBs, 8.0, 22.0);
 
   const bgY = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
   const bgCb = bgB - bgY;
   const bgCr = bgR - bgY;
-  const stdY = Math.max((stdR + stdG + stdB) / 3, 9.0);
-  const stdC = Math.max((stdR + stdG + stdB) / 4, 5.5);
+  const stdY = Math.max(10.0, Math.min(24.0, (stdR + stdG + stdB) / 3));
+  const stdC = Math.max(6.0, Math.min(15.0, (stdR + stdG + stdB) / 4));
+  const isLightNeutralPaper = bgY > 140 && Math.abs(bgCb) < 18 && Math.abs(bgCr) < 18;
 
-  for (let i = 0; i < sw * sh; i++) {
-    if (excluded[i] === 1) continue;
-    const r = sR[i], g = sG[i], b = sB[i];
-    const yVal = 0.299 * r + 0.587 * g + 0.114 * b;
-    const cb = b - yVal;
-    const cr = r - yVal;
+  // Build local mean luminance via integral image on the 220px seg grid (<0.4ms)
+  // to stay resilient against uneven window sunlight/shadow stripes on paper
+  const sGray = new Uint8Array(sw * sh);
+  for (let i = 0; i < sw * sh; i++) sGray[i] = Math.max(0, Math.min(255, Math.round(sY[i])));
+  const localInt = computeIntegralImage(sGray, sw, sh);
+  const localR = Math.max(14, Math.round(Math.min(sw, sh) * 0.13));
+  const iw = sw + 1;
 
-    const dY = Math.abs(yVal - bgY) / (stdY * 1.35);
-    const dCb = Math.abs(cb - bgCb) / (stdC * 0.85);
-    const dCr = Math.abs(cr - bgCr) / (stdC * 0.85);
-    const score = Math.sqrt(dY * dY * 0.8 + dCb * dCb * 1.4 + dCr * dCr * 1.4);
-    if (score > distThresh) {
-      fg[i] = 1;
+  // Foreground mask combining halo-surface distance + local contrast
+  const sensClamped = Math.max(0.15, Math.min(0.9, sensitivity));
+  const distThresh = 4.35 - 2.55 * sensClamped; // default 0.5 -> ~3.07
+  const localDarkThresh = 38.0 - 20.0 * sensClamped; // default 0.5 -> 28 luminance drop
+  const fg = new Uint8Array(sw * sh);
+
+  for (let y = 0; y < sh; y++) {
+    const y0 = y - localR < 0 ? 0 : y - localR;
+    const y1 = y + localR >= sh ? sh - 1 : y + localR;
+    const r0 = y0 * iw;
+    const r1 = (y1 + 1) * iw;
+    const row = y * sw;
+
+    for (let x = 0; x < sw; x++) {
+      const idx = row + x;
+      if (excluded[idx] === 1) continue;
+
+      const yVal = sY[idx];
+      const cb = sCb[idx];
+      const cr = sCr[idx];
+
+      // On white/light paper with sunlight streaks, ignore pure bright neutral sunbeams
+      if (
+        isLightNeutralPaper &&
+        yVal > bgY + 6 &&
+        Math.abs(cb - bgCb) < 14 &&
+        Math.abs(cr - bgCr) < 14
+      ) {
+        continue;
+      }
+
+      const dY = Math.abs(yVal - bgY) / (stdY * 1.25);
+      const dCb = Math.abs(cb - bgCb) / (stdC * 0.9);
+      const dCr = Math.abs(cr - bgCr) / (stdC * 0.9);
+      const globalScore = Math.sqrt(dY * dY * 0.9 + dCb * dCb * 1.35 + dCr * dCr * 1.35);
+
+      if (globalScore > distThresh) {
+        fg[idx] = 1;
+        continue;
+      }
+
+      // Local contrast check (catches stones sitting inside soft shadow bands)
+      const x0 = x - localR < 0 ? 0 : x - localR;
+      const x1 = x + localR >= sw ? sw - 1 : x + localR;
+      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const localMeanY =
+        (localInt[r1 + x1 + 1] - localInt[r0 + x1 + 1] - localInt[r1 + x0] + localInt[r0 + x0]) /
+        area;
+
+      if (isLightNeutralPaper) {
+        if (localMeanY - yVal > localDarkThresh && bgY - yVal > 22) {
+          fg[idx] = 1;
+        }
+      } else if (Math.abs(localMeanY - yVal) > localDarkThresh * 1.15 && Math.abs(yVal - bgY) > 20) {
+        fg[idx] = 1;
+      }
     }
   }
 
-  // 1-pass 3x3 morphological closing (dilate -> erode) to fill specular reflections on stones
-  const tmp = new Uint8Array(sw * sh);
+  // Morphological cleanup:
+  // 1) Dilate then erode (closing) to fill specular highlights inside stones
+  // 2) Erode then dilate (opening) to break thin shadow tendrils
+  const tmp1 = new Uint8Array(sw * sh);
   for (let y = 1; y < sh - 1; y++) {
     const r = y * sw;
     for (let x = 1; x < sw - 1; x++) {
       if (excluded[r + x] === 1) continue;
+      if (fg[r + x] || fg[r + x - 1] || fg[r + x + 1] || fg[r - sw + x] || fg[r + sw + x]) {
+        tmp1[r + x] = 1;
+      }
+    }
+  }
+  const tmp2 = new Uint8Array(sw * sh);
+  for (let y = 1; y < sh - 1; y++) {
+    const r = y * sw;
+    for (let x = 1; x < sw - 1; x++) {
       if (
-        fg[r + x] ||
-        fg[r + x - 1] ||
-        fg[r + x + 1] ||
-        fg[r - sw + x] ||
-        fg[r + sw + x]
+        tmp1[r + x] &&
+        tmp1[r + x - 1] &&
+        tmp1[r + x + 1] &&
+        tmp1[r - sw + x] &&
+        tmp1[r + sw + x]
       ) {
-        tmp[r + x] = 1;
+        tmp2[r + x] = 1;
       }
     }
   }
@@ -1112,11 +1197,8 @@ export function segmentAndMeasureStoneRealtime(
     const r = y * sw;
     for (let x = 1; x < sw - 1; x++) {
       if (
-        tmp[r + x] &&
-        tmp[r + x - 1] &&
-        tmp[r + x + 1] &&
-        tmp[r - sw + x] &&
-        tmp[r + sw + x]
+        tmp2[r + x] &&
+        (tmp2[r + x - 1] + tmp2[r + x + 1] + tmp2[r - sw + x] + tmp2[r + sw + x] >= 2)
       ) {
         closed[r + x] = 1;
       }
@@ -1131,8 +1213,8 @@ export function segmentAndMeasureStoneRealtime(
   const focusX = focusPointNorm ? focusPointNorm.x * sw : sw * 0.5;
   const focusY = focusPointNorm ? focusPointNorm.y * sh : sh * 0.5;
   const diag = Math.hypot(sw, sh) + 1e-6;
-  const minBlobPx = Math.max(20, Math.round(sw * sh * 0.0008));
-  const maxBlobPx = Math.round(sw * sh * 0.48);
+  const minBlobPx = Math.max(22, Math.round(sw * sh * 0.001));
+  const maxBlobPx = Math.round(sw * sh * 0.42);
 
   let bestScore = -1;
   let bestBoundarySeg: Vec2[] | null = null;
@@ -1167,8 +1249,8 @@ export function segmentAndMeasureStoneRealtime(
 
         if (
           focusPointNorm &&
-          Math.abs(x - focusX) <= 6 &&
-          Math.abs(y - focusY) <= 6
+          Math.abs(x - focusX) <= 8 &&
+          Math.abs(y - focusY) <= 8
         ) {
           containsFocus = true;
         }
@@ -1202,30 +1284,103 @@ export function segmentAndMeasureStoneRealtime(
 
       if (count < minBlobPx || count > maxBlobPx || borderPts.length < 8) continue;
 
-      // Reject blobs touching >= 2 frame borders (usually table edge / hand shadow)
-      const borderTouches =
-        (minX <= 2 ? 1 : 0) +
-        (minY <= 2 ? 1 : 0) +
-        (maxX >= sw - 3 ? 1 : 0) +
-        (maxY >= sh - 3 ? 1 : 0);
-      if (borderTouches >= 2 && count > sw * sh * 0.14) continue;
+      // Reject ANY blob touching the outer frame border (eliminates cutting mats, desks, hands!)
+      // unless the user explicitly tapped inside it
+      const touchesBorder = minX <= 2 || minY <= 2 || maxX >= sw - 3 || maxY >= sh - 3;
+      if (touchesBorder && !containsFocus) continue;
 
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      if (Math.max(bw, bh) / Math.max(1, Math.min(bw, bh)) > 10) continue;
+      if (Math.max(bw, bh) / Math.max(1, Math.min(bw, bh)) > 9.5) continue;
 
       const cx = sumX / count;
       const cy = sumY / count;
       const distNorm = Math.hypot(cx - focusX, cy - focusY) / diag;
 
-      let score = count * (1.25 - 0.55 * Math.min(distNorm, 1.0));
+      let score = count * (1.3 - 0.6 * Math.min(distNorm, 1.0));
       if (focusPointNorm) {
-        score = containsFocus ? count * 100 : count / Math.max(0.05, distNorm * 4);
+        score = containsFocus ? count * 1000 : count / Math.max(0.05, distNorm * 5);
       }
 
       if (score > bestScore) {
         bestScore = score;
         bestBoundarySeg = borderPts;
+      }
+    }
+  }
+
+  // If user tapped a stone (focusPointNorm) and auto mask still missed it (e.g., translucent quartz),
+  // grow a localized seed-color region directly around the tapped pixel
+  if (!bestBoundarySeg && focusPointNorm) {
+    const fx = Math.max(3, Math.min(sw - 4, Math.round(focusX)));
+    const fy = Math.max(3, Math.min(sh - 4, Math.round(focusY)));
+    if (excluded[fy * sw + fx] === 0) {
+      let sYr = 0, sCbr = 0, sCrr = 0, nSeed = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const i = (fy + dy) * sw + (fx + dx);
+          sYr += sY[i];
+          sCbr += sCb[i];
+          sCrr += sCr[i];
+          nSeed++;
+        }
+      }
+      const seedY = sYr / nSeed;
+      const seedCb = sCbr / nSeed;
+      const seedCr = sCrr / nSeed;
+      const seedVsBg = Math.hypot(seedY - bgY, (seedCb - bgCb) * 1.4, (seedCr - bgCr) * 1.4);
+
+      if (seedVsBg > 16) {
+        const seedVis = new Uint8Array(sw * sh);
+        let head = 0, tail = 0;
+        qx[tail] = fx;
+        qy[tail] = fy;
+        tail++;
+        seedVis[fy * sw + fx] = 1;
+        const borderPts: Vec2[] = [];
+        let count = 0;
+
+        while (head < tail && count < maxBlobPx) {
+          const x = qx[head];
+          const y = qy[head];
+          head++;
+          count++;
+          let isEdge = false;
+          const neighbors: [number, number][] = [
+            [x + 1, y],
+            [x - 1, y],
+            [x, y + 1],
+            [x, y - 1],
+          ];
+          for (const [nx, ny] of neighbors) {
+            if (nx <= 1 || nx >= sw - 2 || ny <= 1 || ny >= sh - 2) {
+              isEdge = true;
+              continue;
+            }
+            const ni = ny * sw + nx;
+            if (excluded[ni] === 1) {
+              isEdge = true;
+              continue;
+            }
+            const dSeed = Math.hypot(sY[ni] - seedY, (sCb[ni] - seedCb) * 1.4, (sCr[ni] - seedCr) * 1.4);
+            const dBg = Math.hypot(sY[ni] - bgY, (sCb[ni] - bgCb) * 1.4, (sCr[ni] - bgCr) * 1.4);
+            if (dSeed < dBg * 1.05 && dBg > 14) {
+              if (seedVis[ni] === 0) {
+                seedVis[ni] = 1;
+                qx[tail] = nx;
+                qy[tail] = ny;
+                tail++;
+              }
+            } else {
+              isEdge = true;
+            }
+          }
+          if (isEdge) borderPts.push({ x, y });
+        }
+
+        if (count >= minBlobPx && borderPts.length >= 8) {
+          bestBoundarySeg = borderPts;
+        }
       }
     }
   }
