@@ -187,6 +187,7 @@ export default function PackingPage() {
   const [selectedPackagingQtys, setSelectedPackagingQtys] = useState<Record<string, number>>({});
   const [packagingDeducted, setPackagingDeducted] = useState<boolean>(false);
   const [isSavingExtraItems, setIsSavingExtraItems] = useState<boolean>(false);
+  const [removingLineIdx, setRemovingLineIdx] = useState<number | null>(null);
 
   // History & Preview
   const [localPackingRecords, setLocalPackingRecords] = useState<PackingLog[]>([]);
@@ -1667,6 +1668,105 @@ export default function PackingPage() {
     }
   };
 
+  // Remove an item from the active order & restore its stock cleanly
+  const handleRemoveOrderItem = async (removeIdx: number) => {
+    if (!selectedOrder || removingLineIdx !== null) return;
+    const targetItem = selectedOrder.items[removeIdx];
+    if (!targetItem) return;
+
+    if (selectedOrder.items.length <= 1) {
+      setScanFeedback({
+        tone: 'warning',
+        text: 'บิลนี้เหลือสินค้าเพียงรายการเดียว หากต้องการยกเลิกทั้งบิลกรุณาจัดการที่หน้าเปิดบิล',
+      });
+      return;
+    }
+
+    if (!confirm(`ยืนยันลบ "${targetItem.name} (${targetItem.sku})" ออกจากกล่องนี้และคืนสต็อก?`)) {
+      return;
+    }
+
+    setRemovingLineIdx(removeIdx);
+    try {
+      const nextItems = selectedOrder.items.filter((_, idx) => idx !== removeIdx);
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: selectedOrder.id,
+          order_no: selectedOrder.order_no,
+          replaceItems: nextItems,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'ไม่สามารถลบรายการออกจากบิลได้');
+      }
+
+      const data = await res.json();
+      const updatedOrder: Order =
+        data?.order || {
+          ...selectedOrder,
+          items: nextItems,
+        };
+
+      setSelectedOrder(updatedOrder);
+      selectedOrderRef.current = updatedOrder;
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === updatedOrder.id || o.order_no === updatedOrder.order_no ? updatedOrder : o
+        )
+      );
+
+      // Restore local stock count immediately
+      const restoreQty = Math.max(1, Number(targetItem.qty) || 1);
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (p.id !== targetItem.product_id && p.sku !== targetItem.sku) return p;
+          const nextQty = (Number(p.qty_on_hand) || 0) + restoreQty;
+          return {
+            ...p,
+            qty_on_hand: nextQty,
+            status: nextQty > 0 ? 'AVAILABLE' : 'SOLD',
+          };
+        })
+      );
+
+      // Re-index checked counts & timestamps after removing `removeIdx`
+      const nextCounts: Record<number, number> = {};
+      const nextTs: Record<number, number> = {};
+      Object.entries(checkedLineCountsRef.current).forEach(([k, val]) => {
+        const i = Number(k);
+        if (i < removeIdx) nextCounts[i] = val;
+        else if (i > removeIdx) nextCounts[i - 1] = val;
+      });
+      Object.entries(lineVerifiedTimestampsRef.current).forEach(([k, val]) => {
+        const i = Number(k);
+        if (i < removeIdx) nextTs[i] = val;
+        else if (i > removeIdx) nextTs[i - 1] = val;
+      });
+      setCheckedLineCounts(nextCounts);
+      checkedLineCountsRef.current = nextCounts;
+      setLineVerifiedTimestamps(nextTs);
+      lineVerifiedTimestampsRef.current = nextTs;
+
+      if (areAllLinesVerified(updatedOrder, nextCounts)) {
+        setPackingStep('STEP_3_SEAL_BOX');
+        packingStepRef.current = 'STEP_3_SEAL_BOX';
+      }
+
+      showToast(`ลบ ${targetItem.name} ออกจากบิลและคืนสต็อก +${restoreQty} แล้ว`);
+    } catch (err: any) {
+      setScanFeedback({
+        tone: 'error',
+        text: `ลบรายการไม่สำเร็จ: ${err?.message || ''}`,
+      });
+    } finally {
+      setRemovingLineIdx(null);
+    }
+  };
+
   // Packaging Supplies Selection & Deduction
   const adjustPackagingQty = (productId: string, delta: number) => {
     setSelectedPackagingQtys((prev) => {
@@ -2795,11 +2895,18 @@ ${trackStr}
                         const thumbUrl = item.r2_thumbnail_url || matchedProd?.r2_thumbnail_url;
 
                         return (
-                          <button
+                          <div
                             key={`fs_${item.product_id || item.sku}_${idx}`}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => handleManualToggleLine(idx)}
-                            className={`w-full p-2 rounded-xl border text-left transition flex items-center justify-between gap-2.5 ${
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleManualToggleLine(idx);
+                              }
+                            }}
+                            className={`w-full p-2 rounded-xl border text-left transition flex items-center justify-between gap-2 cursor-pointer ${
                               isComplete
                                 ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-100'
                                 : checkedQty > 0
@@ -2836,18 +2943,33 @@ ${trackStr}
                                 </div>
                               </div>
                             </div>
-                            <span
-                              className={`text-[11px] font-semibold tabular-nums shrink-0 ${
-                                isComplete ? 'text-emerald-400' : 'text-amber-300'
-                              }`}
-                            >
-                              {neededQty > 1
-                                ? `${checkedQty}/${neededQty}`
-                                : isComplete
-                                ? 'ครบ'
-                                : 'รอ'}
-                            </span>
-                          </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`text-[11px] font-semibold tabular-nums ${
+                                  isComplete ? 'text-emerald-400' : 'text-amber-300'
+                                }`}
+                              >
+                                {neededQty > 1
+                                  ? `${checkedQty}/${neededQty}`
+                                  : isComplete
+                                  ? 'ครบ'
+                                  : 'รอ'}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={removingLineIdx !== null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleRemoveOrderItem(idx);
+                                }}
+                                aria-label={`ลบ ${item.name}`}
+                                title="ลบรายการนี้ออกจากกล่อง"
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/15 transition disabled:opacity-40"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         );
                       })
                     ) : (
@@ -3228,11 +3350,18 @@ ${trackStr}
                       const isStand = Boolean(item.sku?.startsWith('STN-'));
 
                       return (
-                        <button
+                        <div
                           key={`${item.product_id || item.sku}_${idx}`}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => handleManualToggleLine(idx)}
-                          className={`w-full p-2.5 rounded-xl border transition flex items-center justify-between gap-2.5 text-left ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleManualToggleLine(idx);
+                            }
+                          }}
+                          className={`w-full p-2.5 rounded-xl border transition flex items-center justify-between gap-2 text-left cursor-pointer ${
                             isComplete
                               ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
                               : checkedQty > 0
@@ -3290,7 +3419,7 @@ ${trackStr}
                             </div>
                           </div>
 
-                          <div className="shrink-0 text-right tabular-nums">
+                          <div className="flex items-center gap-1.5 shrink-0 text-right tabular-nums">
                             {neededQty > 1 ? (
                               <span
                                 className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
@@ -3311,8 +3440,26 @@ ${trackStr}
                                 รอสแกน
                               </span>
                             )}
+
+                            <button
+                              type="button"
+                              disabled={removingLineIdx !== null}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleRemoveOrderItem(idx);
+                              }}
+                              aria-label={`ลบ ${item.name}`}
+                              title="ลบรายการนี้ออกจากกล่องและคืนสต็อก"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40"
+                            >
+                              {removingLineIdx === idx ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
