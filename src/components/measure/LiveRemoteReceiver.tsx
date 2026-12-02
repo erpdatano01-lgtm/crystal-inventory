@@ -26,6 +26,7 @@ import {
   StreamLinkStatus,
   startLiveVideoReceiver,
 } from '@/lib/measureWebRtc';
+import { renderArMeasureOverlay } from '@/lib/arOverlayRenderer';
 
 interface LiveRemoteReceiverProps {
   roomId?: string;
@@ -34,104 +35,6 @@ interface LiveRemoteReceiverProps {
   sensitivity: number;
   onCaptureFrame: (file: File) => void;
   onStop: () => void;
-}
-
-function drawPill(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  cx: number,
-  cy: number,
-  bgColor: string,
-  textColor = '#ffffff',
-  fontSize = 13
-) {
-  ctx.save();
-  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  const metrics = ctx.measureText(text);
-  const padX = 9;
-  const padY = 5;
-  const w = metrics.width + padX * 2;
-  const h = fontSize + padY * 2;
-  const x = cx - w / 2;
-  const y = cy - h / 2;
-  const r = 7;
-
-  ctx.fillStyle = bgColor;
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = textColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, cy + 0.5);
-  ctx.restore();
-}
-
-function drawAxis(
-  ctx: CanvasRenderingContext2D,
-  p1: Vec2,
-  p2: Vec2,
-  color: string,
-  label: string,
-  offsetSign: number
-) {
-  const dx = p2.x - p1.x;
-  const dy = p2.y - p1.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 6) return;
-  const ux = dx / len;
-  const uy = dy / len;
-  const nx = -uy;
-  const ny = ux;
-  const tick = 9;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.stroke();
-
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.8;
-  ctx.beginPath();
-  ctx.moveTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.stroke();
-
-  for (const pt of [p1, p2]) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - nx * tick, pt.y - ny * tick);
-    ctx.lineTo(pt.x + nx * tick, pt.y + ny * tick);
-    ctx.stroke();
-
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - nx * tick, pt.y - ny * tick);
-    ctx.lineTo(pt.x + nx * tick, pt.y + ny * tick);
-    ctx.stroke();
-  }
-
-  const mx = (p1.x + p2.x) * 0.5 + nx * 18 * offsetSign;
-  const my = (p1.y + p2.y) * 0.5 + ny * 18 * offsetSign;
-  drawPill(ctx, label, mx, my, 'rgba(24, 24, 27, 0.9)', '#ffffff', 12);
-  ctx.restore();
 }
 
 export default function LiveRemoteReceiver({
@@ -257,119 +160,17 @@ export default function LiveRemoteReceiver({
       ctx.clearRect(0, 0, cw, ch);
 
       const xform = getContainTransform(out.frameWidth, out.frameHeight);
-      if (!xform || !out.calibrated || !out.marker) {
-        ctx.restore();
-        return;
-      }
-
-      // ArUco lock box
-      const mPts = out.marker.corners.map(xform.toScreen);
-      const mColor = out.calibrationStale ? '#f59e0b' : '#34d399';
-      ctx.strokeStyle = mColor;
-      ctx.fillStyle = out.calibrationStale
-        ? 'rgba(245, 158, 11, 0.14)'
-        : 'rgba(52, 211, 153, 0.14)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(mPts[0].x, mPts[0].y);
-      for (let i = 1; i < 4; i++) ctx.lineTo(mPts[i].x, mPts[i].y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      const mCx = (mPts[0].x + mPts[1].x + mPts[2].x + mPts[3].x) * 0.25;
-      const mTopY = Math.min(mPts[0].y, mPts[1].y, mPts[2].y, mPts[3].y) - 16;
-      drawPill(
-        ctx,
-        `ArUco #${out.marker.id} · ${out.marker.markerSizeMm}mm`,
-        mCx,
-        Math.max(20, mTopY),
-        'rgba(6, 95, 70, 0.9)',
-        '#ffffff',
-        11
-      );
-
-      // Auto stone overlay
-      if (!optsRef.current.manualAbMode && out.stone) {
-        const s = out.stone;
-        if (s.contourPx.length >= 3) {
-          const cPts = s.contourPx.map(xform.toScreen);
-          ctx.fillStyle = 'rgba(168, 85, 247, 0.18)';
-          ctx.strokeStyle = 'rgba(216, 180, 254, 0.9)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(cPts[0].x, cPts[0].y);
-          for (let i = 1; i < cPts.length; i++) ctx.lineTo(cPts[i].x, cPts[i].y);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-
-        const bPts = s.boxCornersPx.map(xform.toScreen);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(bPts[0].x, bPts[0].y);
-        for (let i = 1; i < 4; i++) ctx.lineTo(bPts[i].x, bPts[i].y);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        drawAxis(
-          ctx,
-          xform.toScreen(s.majorAxisPx[0]),
-          xform.toScreen(s.majorAxisPx[1]),
-          '#10b981',
-          `L ${s.lengthMm.toFixed(1)}mm (${s.lengthCm.toFixed(2)}cm)`,
-          -1
-        );
-        drawAxis(
-          ctx,
-          xform.toScreen(s.minorAxisPx[0]),
-          xform.toScreen(s.minorAxisPx[1]),
-          '#f59e0b',
-          `W ${s.widthMm.toFixed(1)}mm (${s.widthCm.toFixed(2)}cm)`,
-          1
-        );
-      }
-
-      if (!optsRef.current.manualAbMode && optsRef.current.focusPointNorm) {
-        const fp = optsRef.current.focusPointNorm;
-        const sc = xform.toScreen({ x: fp.x * out.frameWidth, y: fp.y * out.frameHeight });
-        ctx.strokeStyle = '#c084fc';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sc.x, sc.y, 16, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Manual A-B caliper on Mac screen
-      if (optsRef.current.manualAbMode && optsRef.current.manualPtsWork.length > 0) {
-        const pts = optsRef.current.manualPtsWork;
-        const sPts = pts.map(xform.toScreen);
-        if (pts.length === 1) {
-          ctx.fillStyle = '#a855f7';
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(sPts[0].x, sPts[0].y, 7, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          drawPill(ctx, 'จุด A — คลิกวางจุด B', sPts[0].x, sPts[0].y - 22, 'rgba(88, 28, 135, 0.92)', '#fff', 12);
-        } else if (pts.length === 2) {
-          const mmA = applyHomography(out.marker.homographyPxToMm, pts[0].x, pts[0].y);
-          const mmB = applyHomography(out.marker.homographyPxToMm, pts[1].x, pts[1].y);
-          const dMm = Math.hypot(mmB.x - mmA.x, mmB.y - mmA.y);
-          drawAxis(
-            ctx,
-            sPts[0],
-            sPts[1],
-            '#a855f7',
-            `A–B ${dMm.toFixed(1)}mm (${(dMm / 10).toFixed(2)}cm)`,
-            -1
-          );
-        }
+      if (xform) {
+        renderArMeasureOverlay(ctx, out, xform, {
+          cw,
+          ch,
+          markerSizeMm: optsRef.current.markerSizeMm,
+          manualAbMode: optsRef.current.manualAbMode,
+          manualPtsWork: optsRef.current.manualPtsWork,
+          focusPointNorm: optsRef.current.focusPointNorm,
+          topSafeY: 14,
+          bottomSafeY: ch - 14,
+        });
       }
 
       ctx.restore();

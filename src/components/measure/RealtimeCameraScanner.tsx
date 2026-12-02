@@ -30,6 +30,7 @@ import {
   StreamLinkStatus,
   startLiveVideoSender,
 } from '@/lib/measureWebRtc';
+import { drawMicroPill, renderArMeasureOverlay } from '@/lib/arOverlayRenderer';
 
 export interface CapturedRealtimeSnapshot {
   file: File;
@@ -49,114 +50,6 @@ interface RealtimeCameraScannerProps {
   onCaptureToWorkspace?: (snapshot: CapturedRealtimeSnapshot) => void;
   autoBroadcastToMac?: boolean;
   streamRoomId?: string;
-}
-
-function drawRoundedPill(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  cx: number,
-  cy: number,
-  bgColor: string,
-  textColor = '#ffffff',
-  fontSize = 13
-) {
-  ctx.save();
-  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  const metrics = ctx.measureText(text);
-  const padX = 9;
-  const padY = 5;
-  const w = metrics.width + padX * 2;
-  const h = fontSize + padY * 2;
-  const x = cx - w / 2;
-  const y = cy - h / 2;
-  const r = 7;
-
-  ctx.fillStyle = bgColor;
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = textColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, cy + 0.5);
-  ctx.restore();
-}
-
-function drawCaliperAxis(
-  ctx: CanvasRenderingContext2D,
-  p1: Vec2,
-  p2: Vec2,
-  color: string,
-  label: string,
-  labelOffsetSign: number
-) {
-  const dx = p2.x - p1.x;
-  const dy = p2.y - p1.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 6) return;
-
-  const ux = dx / len;
-  const uy = dy / len;
-  const nx = -uy;
-  const ny = ux;
-  const tickLen = 9;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-
-  // White contrast halo
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.stroke();
-
-  // Main colored caliper line
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.8;
-  ctx.beginPath();
-  ctx.moveTo(p1.x, p1.y);
-  ctx.lineTo(p2.x, p2.y);
-  ctx.stroke();
-
-  // End-cap perpendicular caliper ticks + dots
-  for (const pt of [p1, p2]) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - nx * tickLen, pt.y - ny * tickLen);
-    ctx.lineTo(pt.x + nx * tickLen, pt.y + ny * tickLen);
-    ctx.stroke();
-
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - nx * tickLen, pt.y - ny * tickLen);
-    ctx.lineTo(pt.x + nx * tickLen, pt.y + ny * tickLen);
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Midpoint pill label slightly offset perpendicular to line
-  const mx = (p1.x + p2.x) * 0.5 + nx * 18 * labelOffsetSign;
-  const my = (p1.y + p2.y) * 0.5 + ny * 18 * labelOffsetSign;
-  drawRoundedPill(ctx, label, mx, my, 'rgba(24, 24, 27, 0.9)', '#ffffff', 12);
-  ctx.restore();
 }
 
 export default function RealtimeCameraScanner({
@@ -337,178 +230,17 @@ export default function RealtimeCameraScanner({
       ctx.clearRect(0, 0, cw, ch);
 
       const xform = getCoverTransform(out.frameWidth, out.frameHeight);
-      if (!xform) {
-        ctx.restore();
-        return;
-      }
-
-      // 1. If not yet calibrated, show clean corner alignment reticle
-      if (!out.calibrated || !out.marker) {
-        const margin = Math.min(cw, ch) * 0.14;
-        const rx = margin;
-        const ry = Math.max(96, ch * 0.18);
-        const rw = cw - margin * 2;
-        const rh = ch - ry - Math.max(190, ch * 0.25);
-        const corner = 24;
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.lineWidth = 2.5;
-        ctx.lineCap = 'round';
-
-        const drawCorner = (x: number, y: number, dx: number, dy: number) => {
-          ctx.beginPath();
-          ctx.moveTo(x + dx * corner, y);
-          ctx.lineTo(x, y);
-          ctx.lineTo(x, y + dy * corner);
-          ctx.stroke();
-        };
-        drawCorner(rx, ry, 1, 1);
-        drawCorner(rx + rw, ry, -1, 1);
-        drawCorner(rx + rw, ry + rh, -1, -1);
-        drawCorner(rx, ry + rh, 1, -1);
-
-        drawRoundedPill(
-          ctx,
-          `ส่องให้เห็นแผ่น ArUco (${optionsRef.current.markerSizeMm}mm) คู่กับก้อนหิน`,
-          cw / 2,
-          ry + rh + 24,
-          'rgba(24, 24, 27, 0.78)',
-          '#f4f4f5',
-          12
-        );
-        ctx.restore();
-        return;
-      }
-
-      // 2. Draw Live ArUco Calibration Lock Polygon
-      const mPts = out.marker.corners.map(xform.toScreen);
-      const markerColor = out.calibrationStale ? '#f59e0b' : '#34d399';
-
-      ctx.strokeStyle = markerColor;
-      ctx.fillStyle = out.calibrationStale
-        ? 'rgba(245, 158, 11, 0.14)'
-        : 'rgba(52, 211, 153, 0.14)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(mPts[0].x, mPts[0].y);
-      for (let i = 1; i < 4; i++) ctx.lineTo(mPts[i].x, mPts[i].y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Corner dots on ArUco
-      for (const p of mPts) {
-        ctx.fillStyle = markerColor;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      const mCx = (mPts[0].x + mPts[1].x + mPts[2].x + mPts[3].x) * 0.25;
-      const mTopY = Math.min(mPts[0].y, mPts[1].y, mPts[2].y, mPts[3].y) - 16;
-      drawRoundedPill(
-        ctx,
-        `ArUco #${out.marker.id} · ${out.marker.markerSizeMm}mm`,
-        mCx,
-        Math.max(82, mTopY),
-        out.calibrationStale ? 'rgba(180, 83, 9, 0.9)' : 'rgba(6, 95, 70, 0.9)',
-        '#ffffff',
-        11
-      );
-
-      // 3. Draw Auto Stone Contour + Perspective Bounding Box + Real-Time Measurement Lines
-      if (!optionsRef.current.manualAbMode && out.stone) {
-        const s = out.stone;
-
-        // Translucent stone silhouette highlight
-        if (s.contourPx.length >= 3) {
-          const cPts = s.contourPx.map(xform.toScreen);
-          ctx.fillStyle = 'rgba(168, 85, 247, 0.18)';
-          ctx.strokeStyle = 'rgba(216, 180, 254, 0.85)';
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.moveTo(cPts[0].x, cPts[0].y);
-          for (let i = 1; i < cPts.length; i++) ctx.lineTo(cPts[i].x, cPts[i].y);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-
-        // Perspective-corrected rotated bounding box
-        const bPts = s.boxCornersPx.map(xform.toScreen);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.moveTo(bPts[0].x, bPts[0].y);
-        for (let i = 1; i < 4; i++) ctx.lineTo(bPts[i].x, bPts[i].y);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Major Axis (Length) — Emerald
-        const maj1 = xform.toScreen(s.majorAxisPx[0]);
-        const maj2 = xform.toScreen(s.majorAxisPx[1]);
-        drawCaliperAxis(
-          ctx,
-          maj1,
-          maj2,
-          '#10b981',
-          `L ${s.lengthMm.toFixed(1)}mm (${s.lengthCm.toFixed(2)}cm)`,
-          -1
-        );
-
-        // Minor Axis (Width) — Amber
-        const min1 = xform.toScreen(s.minorAxisPx[0]);
-        const min2 = xform.toScreen(s.minorAxisPx[1]);
-        drawCaliperAxis(
-          ctx,
-          min1,
-          min2,
-          '#f59e0b',
-          `W ${s.widthMm.toFixed(1)}mm (${s.widthCm.toFixed(2)}cm)`,
-          1
-        );
-      }
-
-      // 4. Optional Live Tap-Focus Reticle
-      if (!optionsRef.current.manualAbMode && optionsRef.current.focusPointNorm) {
-        const fp = optionsRef.current.focusPointNorm;
-        const sc = xform.toScreen({ x: fp.x * out.frameWidth, y: fp.y * out.frameHeight });
-        ctx.strokeStyle = '#c084fc';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sc.x, sc.y, 16, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // 5. Optional Live Manual Tap A-B Line on Calibrated Plane
-      if (optionsRef.current.manualAbMode && optionsRef.current.manualPtsWork.length > 0) {
-        const pts = optionsRef.current.manualPtsWork;
-        const sPts = pts.map(xform.toScreen);
-
-        if (pts.length === 1) {
-          ctx.fillStyle = '#a855f7';
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(sPts[0].x, sPts[0].y, 8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          drawRoundedPill(ctx, 'จุด A — แตะวางจุด B', sPts[0].x, sPts[0].y - 24, 'rgba(88, 28, 135, 0.92)', '#fff', 12);
-        } else if (pts.length === 2) {
-          const mmA = applyHomography(out.marker.homographyPxToMm, pts[0].x, pts[0].y);
-          const mmB = applyHomography(out.marker.homographyPxToMm, pts[1].x, pts[1].y);
-          const dMm = Math.hypot(mmB.x - mmA.x, mmB.y - mmA.y);
-          drawCaliperAxis(
-            ctx,
-            sPts[0],
-            sPts[1],
-            '#a855f7',
-            `A–B ${dMm.toFixed(1)}mm (${(dMm / 10).toFixed(2)}cm)`,
-            -1
-          );
-        }
+      if (xform) {
+        renderArMeasureOverlay(ctx, out, xform, {
+          cw,
+          ch,
+          markerSizeMm: optionsRef.current.markerSizeMm,
+          manualAbMode: optionsRef.current.manualAbMode,
+          manualPtsWork: optionsRef.current.manualPtsWork,
+          focusPointNorm: optionsRef.current.focusPointNorm,
+          topSafeY: 72,
+          bottomSafeY: ch - 195,
+        });
       }
 
       ctx.restore();
@@ -820,7 +552,7 @@ export default function RealtimeCameraScanner({
       if (readingText) {
         ctx.save();
         ctx.scale(dpr, dpr);
-        drawRoundedPill(ctx, readingText, cw / 2, ch - 28, 'rgba(24, 24, 27, 0.88)', '#ffffff', 13);
+        drawMicroPill(ctx, readingText, cw / 2, ch - 24, 'rgba(24, 24, 27, 0.88)', '#ffffff', 11);
         ctx.restore();
       }
     }
