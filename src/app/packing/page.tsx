@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import ShippingLabelModal from '@/components/ShippingLabelModal';
 import {
@@ -115,6 +116,7 @@ function extractCodePayload(raw: string): string {
 }
 
 export default function PackingPage() {
+  const router = useRouter();
   // Core Data
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -160,6 +162,8 @@ export default function PackingPage() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [lastDetectedCode, setLastDetectedCode] = useState<string | null>(null);
   const [activeScanEngine, setActiveScanEngine] = useState<'native' | 'zxing' | 'loading'>('loading');
+  const [liveFps, setLiveFps] = useState<number>(0);
+  const [videoResolution, setVideoResolution] = useState<string>('');
 
   // Live WebRTC Camera Sync (matches /measure 1-tap Receiver & Sender — zero QR required)
   const [remoteRoomId, setRemoteRoomId] = useState<string>(DEFAULT_PACKING_ROOM);
@@ -652,8 +656,8 @@ export default function PackingPage() {
           overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
         const useMic = overrideMic !== undefined ? overrideMic : isMicEnabled;
         const targetAspect = overrideAspect !== undefined ? overrideAspect : aspectRatio;
-        const idealW = targetAspect === '16-9' ? 1280 : 720;
-        const idealH = targetAspect === '16-9' ? 720 : 1280;
+        const idealW = targetAspect === '16-9' ? 1920 : 1080;
+        const idealH = targetAspect === '16-9' ? 1080 : 1920;
 
         try {
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -668,11 +672,13 @@ export default function PackingPage() {
                   deviceId: { exact: targetDeviceId },
                   width: { ideal: idealW },
                   height: { ideal: idealH },
+                  frameRate: { ideal: 30 },
                 }
               : {
                   facingMode: { ideal: facing },
                   width: { ideal: idealW },
                   height: { ideal: idealH },
+                  frameRate: { ideal: 30 },
                 };
 
           let stream: MediaStream;
@@ -1374,6 +1380,9 @@ export default function PackingPage() {
 
     let cancelled = false;
     let rafId = 0;
+    let fpsFrames = 0;
+    let fpsLastAt = performance.now();
+    let prevVideoFrames = -1;
 
     const getGuidance = (): string => {
       if (!autoScanEnabledRef.current) return 'พักการตรวจจับบาร์โค้ดชั่วคราว (ยังอัดคลิปได้ปกติ)';
@@ -1391,6 +1400,31 @@ export default function PackingPage() {
       const work = workCanvasRef.current;
 
       if (video && overlay && video.readyState >= 2 && video.videoWidth > 0) {
+        // Measure live video FPS & resolution (once per second)
+        const resLabel = `${video.videoWidth}×${video.videoHeight}`;
+        setVideoResolution((prev) => (prev === resLabel ? prev : resLabel));
+
+        const quality =
+          typeof video.getVideoPlaybackQuality === 'function'
+            ? video.getVideoPlaybackQuality()
+            : null;
+        if (quality && typeof quality.totalVideoFrames === 'number') {
+          if (prevVideoFrames < 0) prevVideoFrames = quality.totalVideoFrames;
+          if (nowMs - fpsLastAt >= 1000) {
+            const delta = Math.max(0, quality.totalVideoFrames - prevVideoFrames);
+            setLiveFps(Math.round((delta * 1000) / (nowMs - fpsLastAt)));
+            prevVideoFrames = quality.totalVideoFrames;
+            fpsLastAt = nowMs;
+          }
+        } else {
+          fpsFrames++;
+          if (nowMs - fpsLastAt >= 1000) {
+            setLiveFps(Math.round((fpsFrames * 1000) / (nowMs - fpsLastAt)));
+            fpsFrames = 0;
+            fpsLastAt = nowMs;
+          }
+        }
+
         // 1. Render crisp Retina AR canvas overlay every frame (rotation & mirror aware)
         const rot = videoRotationRef.current;
         const isSideways = rot === 90 || rot === 270;
@@ -2287,27 +2321,20 @@ ${trackStr}
                   </span>
                 </button>
 
-                {/* 1-Tap Live Broadcast from Mobile to Mac (Visible on Mobile & Desktop — Zero QR) */}
+                {/* 1-Tap Live Broadcast from Mobile -> Opens dedicated Full HD Camera page (like /measure) */}
                 <button
                   type="button"
-                  onClick={toggleLiveSenderMode}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
-                    senderStatus === 'connected'
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : senderStatus !== 'idle'
-                      ? 'bg-amber-500 text-white border-amber-500'
-                      : 'border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800'
-                  }`}
-                  title="กดบนมือถือเพื่อแชร์ภาพกล้องสดเข้า Mac ทันที"
+                  onClick={() => {
+                    stopCamera();
+                    router.push(
+                      `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 transition"
+                  title="กดบนมือถือเพื่อเด้งไปหน้ากล้อง Full HD และส่งวิดีโอสดเข้า Mac ทันที"
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  <span>
-                    {senderStatus === 'connected'
-                      ? 'กำลังแชร์ขึ้น Mac'
-                      : senderStatus !== 'idle'
-                      ? 'รอ Mac รับ...'
-                      : 'แชร์กล้องขึ้น Mac'}
-                  </span>
+                  <span>ส่งวีดีโอสดขึ้น Mac</span>
                 </button>
 
                 {!isRemoteCameraActive && (
@@ -2552,11 +2579,19 @@ ${trackStr}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       {isCameraActive && recordingState !== 'recorded' && (
-                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white">
+                        <div className="bg-zinc-950/75 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-white/10 flex items-center gap-2 text-white tabular-nums">
                           <ScanLine className="w-3.5 h-3.5 text-emerald-400" />
                           <span className="text-[11px] font-medium tracking-tight">
-                            AR Scanner · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
+                            AR · {activeScanEngine === 'native' ? 'Native' : 'ZXing'}
                           </span>
+                          <span className="text-[11px] font-mono font-semibold text-emerald-400">
+                            {liveFps} FPS
+                          </span>
+                          {videoResolution && (
+                            <span className="hidden sm:inline text-[10px] font-mono text-zinc-400">
+                              {videoResolution}
+                            </span>
+                          )}
                         </div>
                       )}
 

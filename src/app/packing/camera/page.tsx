@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState, Suspense, useCallback } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
+  ArrowLeft,
   Camera,
   CheckCircle2,
   FlipHorizontal,
@@ -32,6 +34,7 @@ function RemoteCameraContent() {
   const roomId =
     (searchParams.get('room') || DEFAULT_PACKING_ROOM).trim().toUpperCase() ||
     DEFAULT_PACKING_ROOM;
+  const shouldAutostart = searchParams.get('autostart') === '1';
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -39,6 +42,7 @@ function RemoteCameraContent() {
   const stopSenderRef = useRef<(() => void) | null>(null);
   const transformCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const transformRafRef = useRef<number | null>(null);
+  const autostartDoneRef = useRef<boolean>(false);
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [orientationMode, setOrientationMode] = useState<'landscape' | 'portrait'>('landscape');
@@ -50,6 +54,8 @@ function RemoteCameraContent() {
   const [status, setStatus] = useState<StreamLinkStatus>('idle');
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [liveFps, setLiveFps] = useState<number>(0);
+  const [videoRes, setVideoRes] = useState<string>('');
 
   const rotationRef = useRef<RotationDeg>(0);
   const mirrorRef = useRef<boolean>(false);
@@ -71,6 +77,61 @@ function RemoteCameraContent() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [isFullscreen, orientationMode]);
+
+  // Measure live outgoing FPS & resolution (matches RealtimeCameraScanner)
+  useEffect(() => {
+    if (status === 'idle' || status === 'error') {
+      setLiveFps(0);
+      return;
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    let frames = 0;
+    let lastTime = performance.now();
+    let prevPresented = -1;
+
+    const tick = () => {
+      if (cancelled) return;
+      const v = videoRef.current;
+      const now = performance.now();
+
+      if (v && v.readyState >= 2 && v.videoWidth > 0) {
+        const resLabel = `${v.videoWidth}×${v.videoHeight}`;
+        setVideoRes((prev) => (prev === resLabel ? prev : resLabel));
+
+        const quality =
+          typeof v.getVideoPlaybackQuality === 'function'
+            ? v.getVideoPlaybackQuality()
+            : null;
+        if (quality && typeof quality.totalVideoFrames === 'number') {
+          if (prevPresented < 0) prevPresented = quality.totalVideoFrames;
+          if (now - lastTime >= 1000) {
+            const delta = Math.max(0, quality.totalVideoFrames - prevPresented);
+            const measured = Math.round((delta * 1000) / (now - lastTime));
+            setLiveFps(measured);
+            prevPresented = quality.totalVideoFrames;
+            lastTime = now;
+          }
+        } else {
+          frames++;
+          if (now - lastTime >= 1000) {
+            setLiveFps(Math.round((frames * 1000) / (now - lastTime)));
+            frames = 0;
+            lastTime = now;
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [status]);
 
   const stopTransformLoop = useCallback(() => {
     if (transformRafRef.current !== null) {
@@ -98,7 +159,7 @@ function RemoteCameraContent() {
     return () => cleanup();
   }, [cleanup]);
 
-  // Build an optional rotated/mirrored outgoing stream so Mac receives the chosen orientation
+  // Build an optional rotated/mirrored outgoing stream only when rotation/mirror is active
   const buildOutgoingStream = useCallback(
     (rawStream: MediaStream, rot: RotationDeg, mir: boolean): MediaStream => {
       stopTransformLoop();
@@ -116,8 +177,8 @@ function RemoteCameraContent() {
       }
 
       const drawFrame = () => {
-        const vw = video.videoWidth || 1280;
-        const vh = video.videoHeight || 720;
+        const vw = video.videoWidth || 1920;
+        const vh = video.videoHeight || 1080;
         const curRot = rotationRef.current;
         const curMir = mirrorRef.current;
         const sideways = curRot === 90 || curRot === 270;
@@ -149,60 +210,81 @@ function RemoteCameraContent() {
     [stopTransformLoop]
   );
 
-  const startStreaming = async (
-    facing: 'environment' | 'user' = facingMode,
-    useMic = micEnabled,
-    orient: 'landscape' | 'portrait' = orientationMode,
-    rot: RotationDeg = rotationDeg,
-    mir: boolean = mirrorX
-  ) => {
-    cleanup();
-    setStatus('connecting');
-    setErrorMsg(null);
-    setStatusMsg('กำลังเปิดกล้องมือถือ...');
+  const startStreaming = useCallback(
+    async (
+      facing: 'environment' | 'user' = facingMode,
+      useMic = micEnabled,
+      orient: 'landscape' | 'portrait' = orientationMode,
+      rot: RotationDeg = rotationDeg,
+      mir: boolean = mirrorX
+    ) => {
+      cleanup();
+      setStatus('connecting');
+      setErrorMsg(null);
+      setStatusMsg('กำลังเปิดกล้องความละเอียด Full HD...');
 
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error(
-          'เบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง (กรุณาเปิดผ่าน HTTPS เช่น Safari / Chrome)'
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error(
+            'เบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง (กรุณาเปิดผ่าน HTTPS เช่น Safari / Chrome)'
+          );
+        }
+
+        // Request Full HD 1920x1080 (same as /measure RealtimeCameraScanner)
+        const idealW = orient === 'landscape' ? 1920 : 1080;
+        const idealH = orient === 'landscape' ? 1080 : 1920;
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facing },
+            width: { ideal: idealW },
+            height: { ideal: idealH },
+            frameRate: { ideal: 30 },
+          },
+          audio: useMic,
+        });
+
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+
+        const outgoing = buildOutgoingStream(stream, rot, mir);
+        stopSenderRef.current = startLiveVideoSender(
+          outgoing,
+          roomId,
+          (st, msg) => {
+            setStatus(st);
+            if (msg) setStatusMsg(msg);
+            if (st === 'error' && msg) setErrorMsg(msg);
+          },
+          { includeAudio: useMic }
         );
+      } catch (err: any) {
+        setStatus('error');
+        setErrorMsg(err?.message || 'ไม่สามารถเปิดกล้องได้');
       }
+    },
+    [
+      buildOutgoingStream,
+      cleanup,
+      facingMode,
+      micEnabled,
+      mirrorX,
+      orientationMode,
+      roomId,
+      rotationDeg,
+    ]
+  );
 
-      const idealW = orient === 'landscape' ? 1280 : 720;
-      const idealH = orient === 'landscape' ? 720 : 1280;
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: idealW },
-          height: { ideal: idealH },
-          frameRate: { ideal: 30 },
-        },
-        audio: useMic,
-      });
-
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
-      }
-
-      const outgoing = buildOutgoingStream(stream, rot, mir);
-      stopSenderRef.current = startLiveVideoSender(
-        outgoing,
-        roomId,
-        (st, msg) => {
-          setStatus(st);
-          if (msg) setStatusMsg(msg);
-          if (st === 'error' && msg) setErrorMsg(msg);
-        },
-        { includeAudio: useMic }
-      );
-    } catch (err: any) {
-      setStatus('error');
-      setErrorMsg(err?.message || 'ไม่สามารถเปิดกล้องได้');
+  // Auto-start when navigated from /packing ("ส่งวีดีโอสดขึ้น Mac")
+  useEffect(() => {
+    if (shouldAutostart && !autostartDoneRef.current) {
+      autostartDoneRef.current = true;
+      void startStreaming('environment', false, 'landscape', 0, false);
     }
-  };
+  }, [shouldAutostart, startStreaming]);
 
   const isSideways = rotationDeg === 90 || rotationDeg === 270;
   const transformParts: string[] = [];
@@ -228,17 +310,22 @@ function RemoteCameraContent() {
     >
       {/* Top Bar */}
       {!isFullscreen && (
-        <div className="flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl p-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0">
-              <Radio className="w-4 h-4 text-emerald-400" />
-            </div>
+        <div className="flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Link
+              href="/packing"
+              className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 shrink-0 transition"
+              title="กลับหน้าแพ็คของ"
+              aria-label="กลับหน้าแพ็คของ"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
             <div className="min-w-0">
               <p className="text-xs font-semibold tracking-tight truncate">
-                Vivida Packing Live Camera
+                ส่งภาพกล้องสดเข้า Mac
               </p>
-              <p className="text-[11px] font-mono text-zinc-400">
-                ห้อง: {roomId} · {orientationMode === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'}
+              <p className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                {videoRes || '1920×1080'} · {liveFps > 0 ? `${liveFps} FPS` : '-- FPS'}
               </p>
             </div>
           </div>
@@ -280,15 +367,25 @@ function RemoteCameraContent() {
           className={isSideways ? 'object-contain shrink-0' : 'w-full h-full object-contain'}
         />
 
+        {/* Telemetry FPS Badge inside Stage */}
+        {status !== 'idle' && status !== 'error' && (
+          <div className="absolute top-3 left-3 z-10 bg-zinc-950/75 backdrop-blur-sm border border-white/10 rounded-lg px-2.5 py-1 text-[11px] font-mono text-zinc-200 tabular-nums flex items-center gap-2">
+            <span className="text-emerald-400 font-semibold">{liveFps} FPS</span>
+            {videoRes && <span className="text-zinc-400">{videoRes}</span>}
+          </div>
+        )}
+
         {/* Fullscreen Floating Exit & Quick Flip Controls */}
         {isFullscreen && (
-          <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5">
+          <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 const nextRot = ((rotationDeg + 90) % 360) as RotationDeg;
                 setRotationDeg(nextRot);
-                if (status !== 'idle') startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
+                if (status !== 'idle') {
+                  void startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
+                }
               }}
               className="px-2.5 py-1.5 rounded-lg bg-zinc-900/85 border border-white/15 text-xs font-medium flex items-center gap-1"
             >
@@ -300,7 +397,9 @@ function RemoteCameraContent() {
               onClick={() => {
                 const nextMir = !mirrorX;
                 setMirrorX(nextMir);
-                if (status !== 'idle') startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
+                if (status !== 'idle') {
+                  void startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
+                }
               }}
               className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 ${
                 mirrorX ? 'bg-white text-zinc-900 border-white' : 'bg-zinc-900/85 border-white/15'
@@ -332,14 +431,16 @@ function RemoteCameraContent() {
               <Camera className="w-7 h-7 text-emerald-400" />
             </div>
             <div className="space-y-1 max-w-xs">
-              <h2 className="text-base font-semibold">แชร์ภาพกล้องสดเข้า Mac</h2>
+              <h2 className="text-base font-semibold">แชร์ภาพกล้องสดเข้า Mac (Full HD)</h2>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 กดปุ่มด้านล่างเพื่อเปิดกล้อง แล้วบน Mac กด &ldquo;รอรับภาพสด (Mac)&rdquo; ได้ทันทีโดยไม่ต้องสแกน QR
               </p>
             </div>
             <button
               type="button"
-              onClick={() => startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)}
+              onClick={() =>
+                startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)
+              }
               className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition flex items-center gap-2"
             >
               <Radio className="w-4 h-4" />
@@ -355,7 +456,9 @@ function RemoteCameraContent() {
             <p className="text-xs text-zinc-300 max-w-xs">{errorMsg}</p>
             <button
               type="button"
-              onClick={() => startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)}
+              onClick={() =>
+                startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, mirrorX)
+              }
               className="px-5 py-2.5 rounded-xl bg-white text-zinc-900 font-semibold text-xs"
             >
               ลองใหม่อีกครั้ง
@@ -364,7 +467,7 @@ function RemoteCameraContent() {
         )}
       </div>
 
-      {/* Bottom Controls (Landscape/Portrait, Rotate 90°, Mirror, Flip Camera, Mic, Fullscreen) */}
+      {/* Bottom Controls */}
       {!isFullscreen && (
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
@@ -374,7 +477,7 @@ function RemoteCameraContent() {
                 const nextOrient = orientationMode === 'landscape' ? 'portrait' : 'landscape';
                 setOrientationMode(nextOrient);
                 if (status !== 'idle') {
-                  startStreaming(facingMode, micEnabled, nextOrient, rotationDeg, mirrorX);
+                  void startStreaming(facingMode, micEnabled, nextOrient, rotationDeg, mirrorX);
                 }
               }}
               className="py-2 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
@@ -389,7 +492,7 @@ function RemoteCameraContent() {
                 const nextRot = ((rotationDeg + 90) % 360) as RotationDeg;
                 setRotationDeg(nextRot);
                 if (status !== 'idle') {
-                  startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
+                  void startStreaming(facingMode, micEnabled, orientationMode, nextRot, mirrorX);
                 }
               }}
               className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
@@ -408,7 +511,7 @@ function RemoteCameraContent() {
                 const nextMir = !mirrorX;
                 setMirrorX(nextMir);
                 if (status !== 'idle') {
-                  startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
+                  void startStreaming(facingMode, micEnabled, orientationMode, rotationDeg, nextMir);
                 }
               }}
               className={`py-2 px-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
@@ -429,7 +532,7 @@ function RemoteCameraContent() {
                 const next = facingMode === 'environment' ? 'user' : 'environment';
                 setFacingMode(next);
                 if (status !== 'idle') {
-                  startStreaming(next, micEnabled, orientationMode, rotationDeg, mirrorX);
+                  void startStreaming(next, micEnabled, orientationMode, rotationDeg, mirrorX);
                 }
               }}
               className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
@@ -444,7 +547,7 @@ function RemoteCameraContent() {
                 const nextMic = !micEnabled;
                 setMicEnabled(nextMic);
                 if (status !== 'idle') {
-                  startStreaming(facingMode, nextMic, orientationMode, rotationDeg, mirrorX);
+                  void startStreaming(facingMode, nextMic, orientationMode, rotationDeg, mirrorX);
                 }
               }}
               className={`py-2.5 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${

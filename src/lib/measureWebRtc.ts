@@ -115,9 +115,39 @@ export function startLiveVideoSender(
       const tracks = options?.includeAudio
         ? stream.getTracks()
         : stream.getVideoTracks();
+      const videoSenders: RTCRtpSender[] = [];
       tracks.forEach((track) => {
-        pc?.addTrack(track, stream);
+        if (track.kind === 'video' && 'contentHint' in track) {
+          try {
+            track.contentHint = 'detail';
+          } catch {
+            // ignore
+          }
+        }
+        const sender = pc?.addTrack(track, stream);
+        if (sender && track.kind === 'video') {
+          videoSenders.push(sender);
+        }
       });
+
+      const boostVideoQuality = async () => {
+        for (const sender of videoSenders) {
+          try {
+            const params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) {
+              params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = 4_000_000;
+            params.encodings[0].maxFramerate = 30;
+            params.encodings[0].scaleResolutionDownBy = 1;
+            params.degradationPreference = 'maintain-resolution';
+            await sender.setParameters(params);
+          } catch {
+            // Some browsers ignore certain encoding fields
+          }
+        }
+      };
+      void boostVideoQuality();
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate && !stopped) {
@@ -134,6 +164,7 @@ export function startLiveVideoSender(
         if (!pc || stopped) return;
         const st = pc.connectionState;
         if (st === 'connected') {
+          void boostVideoQuality();
           onStatus('connected', 'กำลังส่งวิดีโอสดเข้า Mac');
         } else if (st === 'failed' || st === 'disconnected') {
           onStatus('waiting', 'รอ Mac เชื่อมต่อใหม่...');
