@@ -78,6 +78,7 @@ function RemoteCameraContent() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [liveFps, setLiveFps] = useState<number>(0);
   const [sensorFps, setSensorFps] = useState<number | null>(null);
+  const [maxSensorFps, setMaxSensorFps] = useState<number | null>(null);
   const [videoRes, setVideoRes] = useState<string>('');
 
   // Lens & Hardware Zoom State
@@ -378,40 +379,30 @@ function RemoteCameraContent() {
             ? { deviceId: { exact: deviceId } }
             : { facingMode: { ideal: facing } };
 
-        // Try 1080p@60 first, then 720p@60 (iPhone Safari unlocks 60fps at 720p60!), then flexible ideal:60
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              ...baseTarget,
-              width: { ideal: idealW },
-              height: { ideal: idealH },
-              frameRate: { min: 45, ideal: 60 },
-            },
-            audio: useMic,
-          });
-        } catch {
+        // Try every 60fps preset in priority order: 1080p60 -> 720p60 -> 480p60 -> flexible ideal:60
+        const attempts: MediaTrackConstraints[] = [
+          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { exact: 60 } },
+          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { exact: 60 } },
+          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { min: 50, ideal: 60 } },
+          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { min: 50, ideal: 60 } },
+          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 60 } },
+        ];
+
+        let stream: MediaStream | null = null;
+        let lastGetErr: unknown = null;
+        for (const vConstraint of attempts) {
           try {
             stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                ...baseTarget,
-                width: { ideal: hd720W },
-                height: { ideal: hd720H },
-                frameRate: { min: 45, ideal: 60 },
-              },
+              video: vConstraint,
               audio: useMic,
             });
-          } catch {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                ...baseTarget,
-                width: { ideal: idealW },
-                height: { ideal: idealH },
-                frameRate: { ideal: 60 },
-              },
-              audio: useMic,
-            });
+            break;
+          } catch (e) {
+            lastGetErr = e;
           }
+        }
+        if (!stream) {
+          throw lastGetErr instanceof Error ? lastGetErr : new Error('ไม่สามารถเปิดกล้องได้');
         }
 
         streamRef.current = stream;
@@ -421,17 +412,25 @@ function RemoteCameraContent() {
         }
 
         const vTrack = stream.getVideoTracks()[0];
-        if (vTrack && typeof vTrack.getSettings === 'function') {
-          const settings = vTrack.getSettings();
-          if (typeof settings.frameRate === 'number' && settings.frameRate > 0) {
-            setSensorFps(Math.round(settings.frameRate));
-          }
-        }
         if (vTrack && typeof vTrack.getCapabilities === 'function') {
           try {
             const caps = vTrack.getCapabilities() as MediaTrackCapabilities & {
+              frameRate?: { min?: number; max?: number };
               zoom?: { min?: number; max?: number; step?: number };
             };
+            const capMaxFps = typeof caps.frameRate?.max === 'number' ? Math.round(caps.frameRate.max) : null;
+            setMaxSensorFps(capMaxFps);
+
+            // If sensor supports >30fps but opened at 30fps, force applyConstraints to 60fps
+            const curFps = vTrack.getSettings?.().frameRate;
+            if (capMaxFps && capMaxFps >= 50 && (!curFps || curFps < 50)) {
+              try {
+                await vTrack.applyConstraints({ frameRate: { min: 50, ideal: 60 } });
+              } catch {
+                // ignore if driver rejects dynamic fps switch
+              }
+            }
+
             if (caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
               setZoomRange({
                 min: caps.zoom.min ?? 1,
@@ -444,6 +443,13 @@ function RemoteCameraContent() {
             }
           } catch {
             setZoomRange(null);
+          }
+        }
+
+        if (vTrack && typeof vTrack.getSettings === 'function') {
+          const settings = vTrack.getSettings();
+          if (typeof settings.frameRate === 'number' && settings.frameRate > 0) {
+            setSensorFps(Math.round(settings.frameRate));
           }
         }
 
@@ -634,7 +640,9 @@ function RemoteCameraContent() {
               </p>
               <p className="text-[11px] font-mono text-zinc-400 tabular-nums">
                 {videoRes || '1920×1080'} · {liveFps > 0 ? `${liveFps} FPS` : '-- FPS'}
-                {sensorFps ? ` (กล้อง ${sensorFps}Hz)` : ''}
+                {sensorFps
+                  ? ` (กล้อง ${sensorFps}Hz${maxSensorFps && maxSensorFps <= 30 ? ' · Safari จำกัด 30Hz' : ''})`
+                  : ''}
               </p>
             </div>
           </div>
