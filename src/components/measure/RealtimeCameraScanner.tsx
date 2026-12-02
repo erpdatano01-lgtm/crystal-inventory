@@ -14,6 +14,7 @@ import {
   AlertCircle,
   Sparkles,
   Camera,
+  Share2,
 } from 'lucide-react';
 import {
   RealtimeStoneTracker,
@@ -22,6 +23,7 @@ import {
   applyHomography,
 } from '@/lib/realtimeVision';
 import { PrintableArucoDict } from '@/lib/arucoMarker';
+import { dataUrlToFileSync, shareImageFileOrDownload } from '@/lib/shareImage';
 
 export interface CapturedRealtimeSnapshot {
   file: File;
@@ -188,6 +190,7 @@ export default function RealtimeCameraScanner({
   const [frozen, setFrozen] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
 
   // Interactive modes inside live AR
@@ -712,49 +715,86 @@ export default function RealtimeCameraScanner({
     );
   };
 
-  const handleSaveAnnotatedPhoto = () => {
+  const buildSnapshotFileSync = (includeOverlay: boolean): File | null => {
     const video = videoRef.current;
     const overlay = overlayCanvasRef.current;
-    if (!video || !overlay || !video.videoWidth) return;
-
-    const cw = overlay.clientWidth || 1080;
-    const ch = overlay.clientHeight || 1920;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!video || !video.videoWidth) return null;
 
     const outCanvas = document.createElement('canvas');
-    outCanvas.width = Math.round(cw * dpr);
-    outCanvas.height = Math.round(ch * dpr);
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) return;
 
-    // Draw object-cover video frame
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    const scale = Math.max(outCanvas.width / vw, outCanvas.height / vh);
-    const drawW = vw * scale;
-    const drawH = vh * scale;
-    const dx = (outCanvas.width - drawW) / 2;
-    const dy = (outCanvas.height - drawH) / 2;
-    ctx.drawImage(video, dx, dy, drawW, drawH);
+    if (!includeOverlay || !overlay) {
+      // Full native camera sensor resolution (ideal for AirDropping raw photo to Mac!)
+      outCanvas.width = video.videoWidth;
+      outCanvas.height = video.videoHeight;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, outCanvas.width, outCanvas.height);
+    } else {
+      const cw = overlay.clientWidth || 1080;
+      const ch = overlay.clientHeight || 1920;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      outCanvas.width = Math.round(cw * dpr);
+      outCanvas.height = Math.round(ch * dpr);
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
 
-    // Composite Retina AR overlay lines on top
-    ctx.drawImage(overlay, 0, 0, outCanvas.width, outCanvas.height);
+      // Draw object-cover video frame
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const scale = Math.max(outCanvas.width / vw, outCanvas.height / vh);
+      const drawW = vw * scale;
+      const drawH = vh * scale;
+      const dx = (outCanvas.width - drawW) / 2;
+      const dy = (outCanvas.height - drawH) / 2;
+      ctx.drawImage(video, dx, dy, drawW, drawH);
 
-    outCanvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `crystal-measure-${Date.now()}.jpg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-      },
-      'image/jpeg',
-      0.93
-    );
+      // Composite Retina AR overlay lines on top
+      ctx.drawImage(overlay, 0, 0, outCanvas.width, outCanvas.height);
+
+      // Stamp clean measurement summary badge at bottom-left so shared image is self-documenting
+      const readingText =
+        manualAbMode && manualDistMm !== null
+          ? `Vivida Crystal | A-B ${manualDistMm.toFixed(1)} mm (${(manualDistMm / 10).toFixed(2)} cm)`
+          : hud.lengthMm !== null && hud.widthMm !== null
+          ? `Vivida Crystal | ${hud.lengthMm.toFixed(1)} x ${hud.widthMm.toFixed(1)} mm (${hud.formattedCm})`
+          : null;
+
+      if (readingText) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        drawRoundedPill(ctx, readingText, cw / 2, ch - 28, 'rgba(24, 24, 27, 0.88)', '#ffffff', 13);
+        ctx.restore();
+      }
+    }
+
+    const dataUrl = outCanvas.toDataURL('image/jpeg', 0.94);
+    const suffix = includeOverlay ? 'measured' : 'raw';
+    return dataUrlToFileSync(dataUrl, `crystal-stone-${suffix}-${Date.now()}.jpg`);
+  };
+
+  const handleSharePhoto = async (includeOverlay: boolean) => {
+    const file = buildSnapshotFileSync(includeOverlay);
+    if (!file) return;
+
+    const text =
+      manualAbMode && manualDistMm !== null
+        ? `ขนาดหิน (A–B): ${manualDistMm.toFixed(1)} mm (${(manualDistMm / 10).toFixed(2)} cm)`
+        : hud.formattedCm
+        ? `ขนาดหิน: ${hud.lengthMm?.toFixed(1)} × ${hud.widthMm?.toFixed(1)} mm (${hud.formattedCm})`
+        : 'ภาพวัดขนาดหิน Vivida Crystal';
+
+    const outcome = await shareImageFileOrDownload(file, {
+      title: 'ผลวัดขนาดหิน Vivida Crystal',
+      text,
+    });
+
+    if (outcome === 'shared') {
+      setShareFeedback('เปิดหน้าแชร์แล้ว');
+      setTimeout(() => setShareFeedback(null), 1800);
+    } else if (outcome === 'downloaded') {
+      setShareFeedback('บันทึกรูปแล้ว');
+      setTimeout(() => setShareFeedback(null), 1800);
+    }
   };
 
   if (!isOpen) return null;
@@ -926,7 +966,7 @@ export default function RealtimeCameraScanner({
           {/* BOTTOM FLOATING INSTRUMENT HUD (iPhone Home Bar Safe Area) */}
           <div className="absolute bottom-0 left-0 right-0 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-5 px-3.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent space-y-2.5">
             {/* Mode chips row */}
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -969,6 +1009,18 @@ export default function RealtimeCameraScanner({
                 >
                   <Crosshair className="w-3 h-3" />
                   <span>ล้างโฟกัส</span>
+                </button>
+              )}
+
+              {cameraReady && (
+                <button
+                  type="button"
+                  onClick={() => handleSharePhoto(false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-zinc-900/80 border border-white/20 text-zinc-100 backdrop-blur-md"
+                  title="แชร์ภาพถ่ายดิบความละเอียดเต็มเข้า Mac ผ่าน AirDrop"
+                >
+                  <Camera className="w-3 h-3" />
+                  <span>แชร์รูปดิบเข้า Mac</span>
                 </button>
               )}
             </div>
@@ -1095,11 +1147,26 @@ export default function RealtimeCameraScanner({
                 <button
                   type="button"
                   disabled={!cameraReady}
-                  onClick={onCaptureToWorkspace ? handleSendHighResSnapshot : handleSaveAnnotatedPhoto}
+                  onClick={() => {
+                    if (onCaptureToWorkspace) {
+                      handleSendHighResSnapshot();
+                    } else {
+                      handleSharePhoto(true);
+                    }
+                  }}
                   className="min-h-[44px] rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 transition"
                 >
-                  <Camera className="w-4 h-4" />
-                  <span>{onCaptureToWorkspace ? 'ส่งวัดละเอียด' : 'บันทึกรูปผลวัด'}</span>
+                  {onCaptureToWorkspace ? (
+                    <>
+                      <Camera className="w-4 h-4" />
+                      <span>ส่งวัดละเอียด</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-4 h-4" />
+                      <span>{shareFeedback || 'แชร์ / AirDrop'}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>

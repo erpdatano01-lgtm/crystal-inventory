@@ -7,6 +7,7 @@ import ArucoPrintSheetModal from '@/components/measure/ArucoPrintSheetModal';
 import CameraCaptureModal from '@/components/measure/CameraCaptureModal';
 import RealtimeCameraScanner from '@/components/measure/RealtimeCameraScanner';
 import { downloadArucoPngClient } from '@/lib/arucoMarker';
+import { dataUrlToFileSync, shareImageFileOrDownload } from '@/lib/shareImage';
 import {
   ArucoDictionary,
   CvHealthStatus,
@@ -31,6 +32,7 @@ import {
   Image as ImageIcon,
   Download,
   ScanLine,
+  Share2,
 } from 'lucide-react';
 
 type ViewTab = 'auto' | 'manual' | 'original';
@@ -843,24 +845,47 @@ export default function StoneMeasurePage() {
                       </div>
                     </div>
 
-                    {/* Copy Ready-for-Crystal Dimension String */}
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(activeStone.formatted_cm, 'auto')}
-                      className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium transition"
-                    >
-                      {copiedKey === 'auto' ? (
-                        <>
-                          <Check className="w-4 h-4 text-emerald-400" />
-                          <span>คัดลอกแล้ว: {activeStone.formatted_cm}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4" />
-                          <span>คัดลอกใส่สต็อก ({activeStone.formatted_cm})</span>
-                        </>
-                      )}
-                    </button>
+                    {/* Copy Ready-for-Crystal Dimension String + AirDrop/Share Result Image */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(activeStone.formatted_cm, 'auto')}
+                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium transition"
+                      >
+                        {copiedKey === 'auto' ? (
+                          <>
+                            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span className="truncate">คัดลอกแล้ว</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4 shrink-0" />
+                            <span className="truncate">คัดลอก cm</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!result?.images?.rectified_annotated}
+                        onClick={() => {
+                          const dataUrl = result?.images?.rectified_annotated;
+                          if (!dataUrl) return;
+                          const file = dataUrlToFileSync(
+                            dataUrl,
+                            `crystal-measured-${Date.now()}.jpg`
+                          );
+                          shareImageFileOrDownload(file, {
+                            title: 'ผลวัดขนาดหิน Vivida Crystal',
+                            text: `ขนาดหิน: ${activeStone.formatted_mm} (${activeStone.formatted_cm})`,
+                          });
+                        }}
+                        className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 disabled:opacity-40 text-xs font-medium transition"
+                      >
+                        <Share2 className="w-4 h-4 shrink-0" />
+                        <span className="truncate">แชร์ / AirDrop</span>
+                      </button>
+                    </div>
 
                     {/* Multiple detected stones selector */}
                     {result.measurements && result.measurements.length > 1 && (

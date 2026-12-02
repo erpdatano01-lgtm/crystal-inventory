@@ -981,11 +981,11 @@ export function segmentAndMeasureStoneRealtime(
   sensitivity: number,
   focusPointNorm?: Vec2 | null
 ): RealtimeStoneResult | null {
-  // Work on a compact ~220px grid for blazing <4ms segmentation on mobile CPUs
-  const targetMax = 220;
+  // Work on a crisp 280px grid (~5ms on iPhone 15) for sharper stone edges & less halo bloat
+  const targetMax = 280;
   const scale = Math.min(1, targetMax / Math.max(w, h));
-  const sw = Math.max(64, Math.round(w * scale));
-  const sh = Math.max(64, Math.round(h * scale));
+  const sw = Math.max(80, Math.round(w * scale));
+  const sh = Math.max(80, Math.round(h * scale));
   const invScaleX = w / sw;
   const invScaleY = h / sh;
 
@@ -1097,18 +1097,43 @@ export function segmentAndMeasureStoneRealtime(
   const stdC = Math.max(6.0, Math.min(15.0, (stdR + stdG + stdB) / 4));
   const isLightNeutralPaper = bgY > 140 && Math.abs(bgCb) < 18 && Math.abs(bgCr) < 18;
 
-  // Build local mean luminance via integral image on the 220px seg grid (<0.4ms)
-  // to stay resilient against uneven window sunlight/shadow stripes on paper
+  // Build local mean luminance via integral image on the 280px seg grid (<0.5ms)
+  // and Sobel gradient magnitude to distinguish crisp stone rims from soft cast shadows
   const sGray = new Uint8Array(sw * sh);
   for (let i = 0; i < sw * sh; i++) sGray[i] = Math.max(0, Math.min(255, Math.round(sY[i])));
   const localInt = computeIntegralImage(sGray, sw, sh);
-  const localR = Math.max(14, Math.round(Math.min(sw, sh) * 0.13));
+  const localR = Math.max(18, Math.round(Math.min(sw, sh) * 0.14));
   const iw = sw + 1;
 
-  // Foreground mask combining halo-surface distance + local contrast
+  // Fast Sobel edge strength map (soft cast shadows have low gradient; stone edges have sharp gradient)
+  const gradMag = new Float32Array(sw * sh);
+  for (let y = 1; y < sh - 1; y++) {
+    const r = y * sw;
+    for (let x = 1; x < sw - 1; x++) {
+      const gx =
+        -sGray[r - sw + x - 1] +
+        sGray[r - sw + x + 1] -
+        2 * sGray[r + x - 1] +
+        2 * sGray[r + x + 1] -
+        sGray[r + sw + x - 1] +
+        sGray[r + sw + x + 1];
+      const gy =
+        -sGray[r - sw + x - 1] -
+        2 * sGray[r - sw + x] -
+        sGray[r - sw + x + 1] +
+        sGray[r + sw + x - 1] +
+        2 * sGray[r + sw + x] +
+        sGray[r + sw + x + 1];
+      gradMag[r + x] = Math.abs(gx) + Math.abs(gy);
+    }
+  }
+
+  // Foreground mask with chromaticity-invariant CAST SHADOW SUPPRESSION
   const sensClamped = Math.max(0.15, Math.min(0.9, sensitivity));
-  const distThresh = 4.35 - 2.55 * sensClamped; // default 0.5 -> ~3.07
-  const localDarkThresh = 38.0 - 20.0 * sensClamped; // default 0.5 -> 28 luminance drop
+  const distThresh = 4.65 - 2.45 * sensClamped; // default 0.5 -> ~3.42
+  const localDarkThresh = 52.0 - 24.0 * sensClamped; // default 0.5 -> 40 luminance drop
+  // Shadow ratio cutoff: on light paper, neutral-gray pixels above this luminance fraction are cast shadows
+  const shadowRatioFloor = 0.56 - 0.12 * (sensClamped - 0.5); // default 0.5 -> 0.56
   const fg = new Uint8Array(sw * sh);
 
   for (let y = 0; y < sh; y++) {
@@ -1126,27 +1151,51 @@ export function segmentAndMeasureStoneRealtime(
       const cb = sCb[idx];
       const cr = sCr[idx];
 
-      // On white/light paper with sunlight streaks, ignore pure bright neutral sunbeams
-      if (
-        isLightNeutralPaper &&
-        yVal > bgY + 6 &&
-        Math.abs(cb - bgCb) < 14 &&
-        Math.abs(cr - bgCr) < 14
-      ) {
+      // 1. On white/light paper with sunlight streaks, ignore pure bright neutral sunbeams
+      const chromaDiff = Math.hypot(cb - bgCb, cr - bgCr);
+      if (isLightNeutralPaper && yVal > bgY + 6 && chromaDiff < 14) {
         continue;
       }
 
-      const dY = Math.abs(yVal - bgY) / (stdY * 1.25);
-      const dCb = Math.abs(cb - bgCb) / (stdC * 0.9);
-      const dCr = Math.abs(cr - bgCr) / (stdC * 0.9);
-      const globalScore = Math.sqrt(dY * dY * 0.9 + dCb * dCb * 1.35 + dCr * dCr * 1.35);
+      // 2. CAST SHADOW SUPPRESSION (Physical Illumination Invariance):
+      // A cast shadow on white/light paper attenuates brightness moderately (ratio 0.52..0.94)
+      // while preserving neutral paper chromaticity (low chromaDiff) and having a soft penumbra.
+      if (isLightNeutralPaper) {
+        const lumRatio = yVal / Math.max(bgY, 1);
+        const isNeutralShadow =
+          lumRatio > shadowRatioFloor &&
+          lumRatio < 0.96 &&
+          chromaDiff < 12.5 &&
+          gradMag[idx] < 95;
+        if (isNeutralShadow) {
+          continue;
+        }
+      } else {
+        // On colored/wood mats: cast shadow preserves normalized RGB ratios (r/Y, g/Y, b/Y)
+        // while being moderately darker than bgY
+        const lumRatio = yVal / Math.max(bgY, 1);
+        if (lumRatio > 0.55 && lumRatio < 0.94) {
+          const expectedCb = bgCb * lumRatio;
+          const expectedCr = bgCr * lumRatio;
+          const relChroma = Math.hypot(cb - expectedCb, cr - expectedCr);
+          if (relChroma < 10.0 && gradMag[idx] < 90) {
+            continue;
+          }
+        }
+      }
+
+      const dY = Math.abs(yVal - bgY) / (stdY * 1.3);
+      const dCb = Math.abs(cb - bgCb) / (stdC * 0.85);
+      const dCr = Math.abs(cr - bgCr) / (stdC * 0.85);
+      // Weight chromaticity higher than luminance so shadows don't outweigh real stone color
+      const globalScore = Math.sqrt(dY * dY * 0.72 + dCb * dCb * 1.45 + dCr * dCr * 1.45);
 
       if (globalScore > distThresh) {
         fg[idx] = 1;
         continue;
       }
 
-      // Local contrast check (catches stones sitting inside soft shadow bands)
+      // Local contrast check (only triggers on strong stone body, never soft gray shadows)
       const x0 = x - localR < 0 ? 0 : x - localR;
       const x1 = x + localR >= sw ? sw - 1 : x + localR;
       const area = (x1 - x0 + 1) * (y1 - y0 + 1);
@@ -1155,40 +1204,62 @@ export function segmentAndMeasureStoneRealtime(
         area;
 
       if (isLightNeutralPaper) {
-        if (localMeanY - yVal > localDarkThresh && bgY - yVal > 22) {
+        if (localMeanY - yVal > localDarkThresh && yVal < bgY * 0.68) {
           fg[idx] = 1;
         }
-      } else if (Math.abs(localMeanY - yVal) > localDarkThresh * 1.15 && Math.abs(yVal - bgY) > 20) {
+      } else if (Math.abs(localMeanY - yVal) > localDarkThresh * 1.15 && Math.abs(yVal - bgY) > 26) {
         fg[idx] = 1;
       }
     }
   }
 
   // Morphological cleanup:
-  // 1) Dilate then erode (closing) to fill specular highlights inside stones
-  // 2) Erode then dilate (opening) to break thin shadow tendrils
-  const tmp1 = new Uint8Array(sw * sh);
-  for (let y = 1; y < sh - 1; y++) {
-    const r = y * sw;
-    for (let x = 1; x < sw - 1; x++) {
-      if (excluded[r + x] === 1) continue;
-      if (fg[r + x] || fg[r + x - 1] || fg[r + x + 1] || fg[r - sw + x] || fg[r + sw + x]) {
-        tmp1[r + x] = 1;
-      }
-    }
-  }
-  const tmp2 = new Uint8Array(sw * sh);
+  // 1) Opening first (erode -> dilate) to shave off thin shadow fringes & break shadow bridges
+  // 2) Closing second (dilate -> erode) to fill bright specular highlights inside polished crystals
+  const open1 = new Uint8Array(sw * sh);
   for (let y = 1; y < sh - 1; y++) {
     const r = y * sw;
     for (let x = 1; x < sw - 1; x++) {
       if (
-        tmp1[r + x] &&
-        tmp1[r + x - 1] &&
-        tmp1[r + x + 1] &&
-        tmp1[r - sw + x] &&
-        tmp1[r + sw + x]
+        fg[r + x] &&
+        fg[r + x - 1] &&
+        fg[r + x + 1] &&
+        fg[r - sw + x] &&
+        fg[r + sw + x]
       ) {
-        tmp2[r + x] = 1;
+        open1[r + x] = 1;
+      }
+    }
+  }
+  const open2 = new Uint8Array(sw * sh);
+  for (let y = 1; y < sh - 1; y++) {
+    const r = y * sw;
+    for (let x = 1; x < sw - 1; x++) {
+      if (excluded[r + x] === 1) continue;
+      if (
+        open1[r + x] ||
+        open1[r + x - 1] ||
+        open1[r + x + 1] ||
+        open1[r - sw + x] ||
+        open1[r + sw + x]
+      ) {
+        open2[r + x] = 1;
+      }
+    }
+  }
+  const close1 = new Uint8Array(sw * sh);
+  for (let y = 1; y < sh - 1; y++) {
+    const r = y * sw;
+    for (let x = 1; x < sw - 1; x++) {
+      if (excluded[r + x] === 1) continue;
+      if (
+        open2[r + x] ||
+        open2[r + x - 1] ||
+        open2[r + x + 1] ||
+        open2[r - sw + x] ||
+        open2[r + sw + x]
+      ) {
+        close1[r + x] = 1;
       }
     }
   }
@@ -1197,8 +1268,11 @@ export function segmentAndMeasureStoneRealtime(
     const r = y * sw;
     for (let x = 1; x < sw - 1; x++) {
       if (
-        tmp2[r + x] &&
-        (tmp2[r + x - 1] + tmp2[r + x + 1] + tmp2[r - sw + x] + tmp2[r + sw + x] >= 2)
+        close1[r + x] &&
+        close1[r + x - 1] &&
+        close1[r + x + 1] &&
+        close1[r - sw + x] &&
+        close1[r + sw + x]
       ) {
         closed[r + x] = 1;
       }

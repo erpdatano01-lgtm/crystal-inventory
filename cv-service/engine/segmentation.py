@@ -151,18 +151,34 @@ def _extract_candidates_adaptive(
     bg_med, bg_std = _estimate_background_lab(lab, valid_mask, marker_excl)
 
     # Weighted Delta-E distance from background:
-    # Emphasize chroma (a, b) slightly higher than L so cast shadows on white/gray mat
-    # don't dominate over colored crystals!
-    dL = np.abs(lab[:, :, 0] - bg_med[0]) / max(bg_std[0] * 1.35, 10.0)
-    da = np.abs(lab[:, :, 1] - bg_med[1]) / max(bg_std[1] * 0.9, 4.5)
-    db = np.abs(lab[:, :, 2] - bg_med[2]) / max(bg_std[2] * 0.9, 4.5)
+    # Emphasize chroma (a, b) higher than L so cast shadows on white/gray mat
+    # don't dominate over real stone color!
+    L_chan = lab[:, :, 0]
+    a_chan = lab[:, :, 1]
+    b_chan = lab[:, :, 2]
 
-    # Also detect luminance contrast cleanly for white/clear/black stones on neutral mat
-    dist_map = np.sqrt((dL * 0.85) ** 2 + (da * 1.35) ** 2 + (db * 1.35) ** 2)
+    dL = np.abs(L_chan - bg_med[0]) / max(bg_std[0] * 1.35, 10.0)
+    da = np.abs(a_chan - bg_med[1]) / max(bg_std[1] * 0.85, 4.5)
+    db = np.abs(b_chan - bg_med[2]) / max(bg_std[2] * 0.85, 4.5)
 
-    # Sensitivity maps [0.1 .. 1.0] -> threshold [4.4 .. 1.9]
-    thresh = 4.65 - 2.75 * float(np.clip(sensitivity, 0.1, 1.0))
+    dist_map = np.sqrt((dL * 0.78) ** 2 + (da * 1.45) ** 2 + (db * 1.45) ** 2)
+
+    # Sensitivity maps [0.1 .. 1.0] -> threshold [4.6 .. 2.1]
+    thresh = 4.85 - 2.75 * float(np.clip(sensitivity, 0.1, 1.0))
     color_fg = (dist_map > thresh).astype(np.uint8) * 255
+
+    # Cast-shadow suppression: on light neutral paper/mat, moderately darkened neutral pixels
+    # with low chroma deviation and low edge gradient are cast shadows, not stone body
+    chroma_diff = np.sqrt((a_chan - bg_med[1]) ** 2 + (b_chan - bg_med[2]) ** 2)
+    is_light_bg = (bg_med[0] > 145.0) and (abs(bg_med[1] - 128.0) < 14.0) and (abs(bg_med[2] - 128.0) < 14.0)
+    if is_light_bg:
+        gray_tmp = cv2.cvtColor(blurred, cv2.COLOR_BGR2GRAY)
+        gx = cv2.Sobel(gray_tmp, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(gray_tmp, cv2.CV_32F, 0, 1, ksize=3)
+        grad = cv2.magnitude(gx, gy)
+        lum_ratio = L_chan / max(float(bg_med[0]), 1.0)
+        shadow_mask = (lum_ratio > 0.56) & (lum_ratio < 0.96) & (chroma_diff < 11.0) & (grad < 45.0)
+        color_fg[shadow_mask] = 0
 
     # Edge-assisted mask (helps catch translucent / clear quartz crystals with crisp rims!)
     gray = cv2.cvtColor(blurred, cv2.COLOR_BGR2GRAY)
