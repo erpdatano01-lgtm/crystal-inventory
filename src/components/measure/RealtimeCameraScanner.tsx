@@ -15,6 +15,7 @@ import {
   Sparkles,
   Camera,
   Share2,
+  Radio,
 } from 'lucide-react';
 import {
   RealtimeStoneTracker,
@@ -24,6 +25,11 @@ import {
 } from '@/lib/realtimeVision';
 import { PrintableArucoDict } from '@/lib/arucoMarker';
 import { dataUrlToFileSync, shareImageFileOrDownload } from '@/lib/shareImage';
+import {
+  DEFAULT_MEASURE_ROOM,
+  StreamLinkStatus,
+  startLiveVideoSender,
+} from '@/lib/measureWebRtc';
 
 export interface CapturedRealtimeSnapshot {
   file: File;
@@ -41,6 +47,8 @@ interface RealtimeCameraScannerProps {
   sensitivity: number;
   onChangeSensitivity: (sens: number) => void;
   onCaptureToWorkspace?: (snapshot: CapturedRealtimeSnapshot) => void;
+  autoBroadcastToMac?: boolean;
+  streamRoomId?: string;
 }
 
 function drawRoundedPill(
@@ -160,6 +168,8 @@ export default function RealtimeCameraScanner({
   sensitivity,
   onChangeSensitivity,
   onCaptureToWorkspace,
+  autoBroadcastToMac = false,
+  streamRoomId = DEFAULT_MEASURE_ROOM,
 }: RealtimeCameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -192,6 +202,41 @@ export default function RealtimeCameraScanner({
   const [copied, setCopied] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
+
+  // Live WebRTC Video Broadcast to Mac state
+  const stopSenderRef = useRef<(() => void) | null>(null);
+  const [broadcastStatus, setBroadcastStatus] = useState<StreamLinkStatus>('idle');
+  const [broadcastMsg, setBroadcastMsg] = useState<string | null>(null);
+
+  const stopBroadcast = useCallback(() => {
+    if (stopSenderRef.current) {
+      stopSenderRef.current();
+      stopSenderRef.current = null;
+    }
+    setBroadcastStatus('idle');
+    setBroadcastMsg(null);
+  }, []);
+
+  const startBroadcast = useCallback(() => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    if (stopSenderRef.current) {
+      stopSenderRef.current();
+      stopSenderRef.current = null;
+    }
+    stopSenderRef.current = startLiveVideoSender(stream, streamRoomId, (st, msg) => {
+      setBroadcastStatus(st);
+      setBroadcastMsg(msg || null);
+    });
+  }, [streamRoomId]);
+
+  const toggleBroadcast = () => {
+    if (broadcastStatus !== 'idle') {
+      stopBroadcast();
+    } else {
+      startBroadcast();
+    }
+  };
 
   // Interactive modes inside live AR
   const [focusPointNorm, setFocusPointNorm] = useState<Vec2 | null>(null);
@@ -520,6 +565,13 @@ export default function RealtimeCameraScanner({
           setCameraReady(true);
         }
 
+        if (autoBroadcastToMac && !cancelled) {
+          stopSenderRef.current = startLiveVideoSender(stream, streamRoomId, (st, msg) => {
+            setBroadcastStatus(st);
+            setBroadcastMsg(msg || null);
+          });
+        }
+
         fpsCounterRef.current = { frames: 0, lastTime: performance.now() };
         let lastHudUpdate = 0;
 
@@ -616,13 +668,19 @@ export default function RealtimeCameraScanner({
 
     return () => {
       cancelled = true;
+      if (stopSenderRef.current) {
+        stopSenderRef.current();
+        stopSenderRef.current = null;
+      }
+      setBroadcastStatus('idle');
+      setBroadcastMsg(null);
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
     };
-  }, [isOpen, facingMode, renderOverlay]);
+  }, [isOpen, facingMode, renderOverlay, autoBroadcastToMac, streamRoomId]);
 
   // Freeze / resume native video playback cleanly
   const toggleFreeze = () => {
@@ -1015,12 +1073,30 @@ export default function RealtimeCameraScanner({
               {cameraReady && (
                 <button
                   type="button"
-                  onClick={() => handleSharePhoto(false)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-zinc-900/80 border border-white/20 text-zinc-100 backdrop-blur-md"
-                  title="แชร์ภาพถ่ายดิบความละเอียดเต็มเข้า Mac ผ่าน AirDrop"
+                  onClick={toggleBroadcast}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border backdrop-blur-md transition ${
+                    broadcastStatus === 'connected'
+                      ? 'bg-emerald-600 border-emerald-400 text-white'
+                      : broadcastStatus === 'waiting' || broadcastStatus === 'connecting'
+                      ? 'bg-amber-600/90 border-amber-300 text-white'
+                      : 'bg-zinc-900/80 border-white/25 text-white'
+                  }`}
+                  title={broadcastMsg || 'ส่งวิดีโอกล้องสดขึ้นหน้าจอ Mac แบบเรียลไทม์'}
                 >
-                  <Camera className="w-3 h-3" />
-                  <span>แชร์รูปดิบเข้า Mac</span>
+                  <Radio
+                    className={`w-3.5 h-3.5 ${
+                      broadcastStatus === 'connected' || broadcastStatus === 'waiting'
+                        ? 'animate-pulse'
+                        : ''
+                    }`}
+                  />
+                  <span>
+                    {broadcastStatus === 'connected'
+                      ? 'LIVE → Mac (แตะหยุด)'
+                      : broadcastStatus === 'waiting' || broadcastStatus === 'connecting'
+                      ? 'รอ Mac รับสัญญาณ...'
+                      : 'ส่งวิดีโอสดขึ้น Mac'}
+                  </span>
                 </button>
               )}
             </div>

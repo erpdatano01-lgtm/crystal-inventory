@@ -6,8 +6,10 @@ import ManualCaliperCanvas, { computeLineMm } from '@/components/measure/ManualC
 import ArucoPrintSheetModal from '@/components/measure/ArucoPrintSheetModal';
 import CameraCaptureModal from '@/components/measure/CameraCaptureModal';
 import RealtimeCameraScanner from '@/components/measure/RealtimeCameraScanner';
+import LiveRemoteReceiver from '@/components/measure/LiveRemoteReceiver';
 import { downloadArucoPngClient } from '@/lib/arucoMarker';
 import { dataUrlToFileSync, shareImageFileOrDownload } from '@/lib/shareImage';
+import { DEFAULT_MEASURE_ROOM } from '@/lib/measureWebRtc';
 import {
   ArucoDictionary,
   CvHealthStatus,
@@ -33,6 +35,7 @@ import {
   Download,
   ScanLine,
   Share2,
+  Radio,
 } from 'lucide-react';
 
 type ViewTab = 'auto' | 'manual' | 'original';
@@ -114,10 +117,12 @@ export default function StoneMeasurePage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
-  // Modals
+  // Modals & Live WebRTC Video Sync
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [showRealtimeScanner, setShowRealtimeScanner] = useState(false);
+  const [autoBroadcastToMac, setAutoBroadcastToMac] = useState(false);
+  const [receivingRemote, setReceivingRemote] = useState(false);
 
   const checkHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -386,6 +391,18 @@ export default function StoneMeasurePage() {
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setReceivingRemote((v) => !v)}
+                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium transition ${
+                  receivingRemote
+                    ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                    : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-100'
+                }`}
+              >
+                <Radio className={`w-4 h-4 ${receivingRemote ? 'animate-pulse' : 'text-emerald-600'}`} />
+                <span>{receivingRemote ? 'กำลังรับสัญญาณกล้องสด...' : 'รับสัญญาณกล้องสด'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowPrintModal(true)}
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-xs sm:text-sm font-medium transition"
               >
@@ -394,11 +411,14 @@ export default function StoneMeasurePage() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowRealtimeScanner(true)}
+                onClick={() => {
+                  setAutoBroadcastToMac(false);
+                  setShowRealtimeScanner(true);
+                }}
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs sm:text-sm font-medium transition"
               >
                 <ScanLine className="w-4 h-4" />
-                <span>สแกนกล้องสด (Real-Time)</span>
+                <span>สแกนกล้องสด</span>
               </button>
             </div>
           </header>
@@ -420,8 +440,8 @@ export default function StoneMeasurePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* LEFT COLUMN (8/12): Interactive Measurement Stage */}
             <section className="lg:col-span-8 bg-white border border-zinc-200 rounded-2xl overflow-hidden">
-              {/* Stage Top Controls (when a photo is loaded) */}
-              {sourceFile && (
+              {/* Stage Top Controls (when a photo is loaded and not receiving live remote video) */}
+              {sourceFile && !receivingRemote && (
                 <div className="px-4 py-3 border-b border-zinc-200 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-2">
                   {/* View Mode Switcher */}
                   <div
@@ -515,7 +535,19 @@ export default function StoneMeasurePage() {
 
               {/* Stage Body */}
               <div className="p-4 sm:p-5">
-                {!sourceFile && !measuring ? (
+                {receivingRemote ? (
+                  <LiveRemoteReceiver
+                    roomId={DEFAULT_MEASURE_ROOM}
+                    markerSizeMm={markerSizeMm}
+                    dictionary={dictionary}
+                    sensitivity={sensitivity}
+                    onStop={() => setReceivingRemote(false)}
+                    onCaptureFrame={(file) => {
+                      setReceivingRemote(false);
+                      handleSelectFile(file);
+                    }}
+                  />
+                ) : !sourceFile && !measuring ? (
                   /* Empty Workstation Dropzone */
                   <div
                     onDragOver={(e) => {
@@ -548,7 +580,10 @@ export default function StoneMeasurePage() {
                     <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setShowRealtimeScanner(true)}
+                        onClick={() => {
+                          setAutoBroadcastToMac(false);
+                          setShowRealtimeScanner(true);
+                        }}
                         className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-sm font-medium transition"
                       >
                         <ScanLine className="w-4 h-4" />
@@ -557,11 +592,32 @@ export default function StoneMeasurePage() {
 
                       <button
                         type="button"
+                        onClick={() => {
+                          setAutoBroadcastToMac(true);
+                          setShowRealtimeScanner(true);
+                        }}
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-medium transition"
+                      >
+                        <Radio className="w-4 h-4" />
+                        <span>ส่งวิดีโอสดจากมือถือขึ้น Mac</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setReceivingRemote(true)}
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 text-sm font-medium transition"
+                      >
+                        <Radio className="w-4 h-4" />
+                        <span>รับสัญญาณกล้องสด (บน Mac)</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-sm font-medium transition"
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-sm font-medium transition"
                       >
                         <Upload className="w-4 h-4" />
-                        <span>อัปโหลดรูปจาก iPhone</span>
+                        <span>อัปโหลดรูป</span>
                       </button>
 
                       {health.online && (
@@ -571,7 +627,7 @@ export default function StoneMeasurePage() {
                           className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 text-sm font-medium transition"
                         >
                           <Sparkles className="w-4 h-4" />
-                          <span>ทดสอบภาพตัวอย่าง (เอียง ~22°)</span>
+                          <span>ทดสอบภาพตัวอย่าง</span>
                         </button>
                       )}
                     </div>
@@ -1158,15 +1214,20 @@ export default function StoneMeasurePage() {
         onCaptureFile={(file) => handleSelectFile(file)}
       />
 
-      {/* Fullscreen iPhone Real-Time AR Camera Scanner */}
+      {/* Fullscreen iPhone Real-Time AR Camera Scanner + Live WebRTC Cast to Mac */}
       <RealtimeCameraScanner
         isOpen={showRealtimeScanner}
-        onClose={() => setShowRealtimeScanner(false)}
+        onClose={() => {
+          setShowRealtimeScanner(false);
+          setAutoBroadcastToMac(false);
+        }}
         markerSizeMm={markerSizeMm}
         onChangeMarkerSizeMm={setMarkerSizeMm}
         dictionary={dictionary}
         sensitivity={sensitivity}
         onChangeSensitivity={setSensitivity}
+        autoBroadcastToMac={autoBroadcastToMac}
+        streamRoomId={DEFAULT_MEASURE_ROOM}
         onCaptureToWorkspace={health.online ? ({ file }) => handleSelectFile(file) : undefined}
       />
     </div>
