@@ -33,6 +33,7 @@ interface LiveRemoteReceiverProps {
   markerSizeMm: number;
   dictionary: 'AUTO' | PrintableArucoDict;
   sensitivity: number;
+  elevationMm?: number;
   onCaptureFrame: (file: File) => void;
   onStop: () => void;
 }
@@ -42,6 +43,7 @@ export default function LiveRemoteReceiver({
   markerSizeMm,
   dictionary,
   sensitivity,
+  elevationMm = 0,
   onCaptureFrame,
   onStop,
 }: LiveRemoteReceiverProps) {
@@ -88,6 +90,7 @@ export default function LiveRemoteReceiver({
     markerSizeMm,
     dictionary,
     sensitivity,
+    elevationMm,
     frozen,
     focusPointNorm,
     manualAbMode,
@@ -99,12 +102,13 @@ export default function LiveRemoteReceiver({
       markerSizeMm,
       dictionary,
       sensitivity,
+      elevationMm,
       frozen,
       focusPointNorm,
       manualAbMode,
       manualPtsWork,
     };
-  }, [markerSizeMm, dictionary, sensitivity, frozen, focusPointNorm, manualAbMode, manualPtsWork]);
+  }, [markerSizeMm, dictionary, sensitivity, elevationMm, frozen, focusPointNorm, manualAbMode, manualPtsWork]);
 
   // Exact mapping for object-contain video inside stage container
   const getContainTransform = useCallback((workW: number, workH: number) => {
@@ -224,6 +228,7 @@ export default function LiveRemoteReceiver({
             markerSizeMm: optsRef.current.markerSizeMm,
             dictionary: optsRef.current.dictionary,
             sensitivity: optsRef.current.sensitivity,
+            elevationMm: optsRef.current.elevationMm,
             focusPointNorm: optsRef.current.focusPointNorm,
           });
           lastOutRef.current = out;

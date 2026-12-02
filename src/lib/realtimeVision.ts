@@ -56,6 +56,7 @@ export interface RealtimeOptions {
   markerSizeMm: number;
   dictionary: 'AUTO' | PrintableArucoDict;
   sensitivity: number; // 0.15 .. 0.90
+  elevationMm?: number; // Effective stone height above marker plane (e.g., 16mm for crystal towers)
   focusPointNorm?: Vec2 | null; // Optional [0..1, 0..1] tap-to-focus target
 }
 
@@ -242,6 +243,89 @@ export function applyHomography(H: Float64Array, x: number, y: number): Vec2 {
     x: (H[0] * x + H[1] * y + H[2]) * invW,
     y: (H[3] * x + H[4] * y + H[5]) * invW,
   };
+}
+
+/**
+ * 3D Elevated-Plane Homography (inspired by HIRO-group/aruco_camera_calibration &
+ * Automatic-Workspace-Calibration-Based-on-Aruco `w_up_plane`).
+ *
+ * Given planar `H_mm_to_px` at table surface Z=0 and an object's effective silhouette
+ * elevation `elevationMm` above the paper, decomposes K^-1 * H = lambda * [r1, r2, t],
+ * shifts the plane by `elevationMm` toward the camera along table normal r3, and returns
+ * `{ pxToMm, mmToPx }` at Z = elevationMm so 3D towers & thick stones don't over-measure.
+ */
+export function shiftHomographyToElevation(
+  H_mm_to_px: Float64Array,
+  frameW: number,
+  frameH: number,
+  elevationMm: number
+): { pxToMm: Float64Array; mmToPx: Float64Array } | null {
+  if (!elevationMm || Math.abs(elevationMm) < 0.25) return null;
+
+  // Approximate focal length for iPhone 15 1x wide lens (~26mm eq, ~69 deg HFOV)
+  const f = 0.88 * Math.max(frameW, frameH);
+  const cx = frameW * 0.5;
+  const cy = frameH * 0.5;
+
+  // M = K^-1 * H_mm_to_px (columns m0, m1, m2)
+  const kInvCol = (colIdx: number): [number, number, number] => {
+    const h0 = H_mm_to_px[0 * 3 + colIdx];
+    const h1 = H_mm_to_px[1 * 3 + colIdx];
+    const h2 = H_mm_to_px[2 * 3 + colIdx];
+    return [(h0 - cx * h2) / f, (h1 - cy * h2) / f, h2];
+  };
+
+  const m0 = kInvCol(0);
+  const m1 = kInvCol(1);
+  const m2 = kInvCol(2);
+
+  const norm0 = Math.hypot(m0[0], m0[1], m0[2]);
+  const norm1 = Math.hypot(m1[0], m1[1], m1[2]);
+  const lam = (norm0 + norm1) * 0.5;
+  if (lam < 1e-9 || norm0 < 1e-9 || norm1 < 1e-9) return null;
+
+  let r1: [number, number, number] = [m0[0] / norm0, m0[1] / norm0, m0[2] / norm0];
+  let r2: [number, number, number] = [m1[0] / norm1, m1[1] / norm1, m1[2] / norm1];
+  let t: [number, number, number] = [m2[0] / lam, m2[1] / lam, m2[2] / lam];
+
+  if (t[2] < 0) {
+    r1 = [-r1[0], -r1[1], -r1[2]];
+    r2 = [-r2[0], -r2[1], -r2[2]];
+    t = [-t[0], -t[1], -t[2]];
+  }
+
+  // r3 = r1 x r2
+  const r3: [number, number, number] = [
+    r1[1] * r2[2] - r1[2] * r2[1],
+    r1[2] * r2[0] - r1[0] * r2[2],
+    r1[0] * r2[1] - r1[1] * r2[0],
+  ];
+
+  // Move plane TOWARD camera (reduce Z_cam)
+  const sign = r3[2] > 0 ? -1 : 1;
+  const tElev: [number, number, number] = [
+    t[0] + sign * elevationMm * r3[0],
+    t[1] + sign * elevationMm * r3[1],
+    t[2] + sign * elevationMm * r3[2],
+  ];
+
+  // Guard against elevation exceeding camera distance
+  if (tElev[2] <= 20) return null;
+
+  // H_elev_mm_to_px = K * [r1, r2, tElev]
+  const H_elev_mm_to_px = new Float64Array(9);
+  const cols = [r1, r2, tElev];
+  for (let c = 0; c < 3; c++) {
+    const [x, y, z] = cols[c];
+    H_elev_mm_to_px[0 * 3 + c] = f * x + cx * z;
+    H_elev_mm_to_px[1 * 3 + c] = f * y + cy * z;
+    H_elev_mm_to_px[2 * 3 + c] = z;
+  }
+
+  const H_elev_px_to_mm = invertHomography(H_elev_mm_to_px);
+  if (!H_elev_px_to_mm) return null;
+
+  return { pxToMm: H_elev_px_to_mm, mmToPx: H_elev_mm_to_px };
 }
 
 // ============================================================================
@@ -979,7 +1063,8 @@ export function segmentAndMeasureStoneRealtime(
   h: number,
   marker: DetectedAruco,
   sensitivity: number,
-  focusPointNorm?: Vec2 | null
+  focusPointNorm?: Vec2 | null,
+  elevationMm = 0
 ): RealtimeStoneResult | null {
   // Work on a crisp 280px grid (~5ms on iPhone 15) for sharper stone edges & less halo bloat
   const targetMax = 280;
@@ -1461,13 +1546,19 @@ export function segmentAndMeasureStoneRealtime(
 
   if (!bestBoundarySeg || bestBoundarySeg.length < 8) return null;
 
-  // Project stone boundary points directly into flat real-world millimeter coordinates
+  // Use 3D elevated-plane homography at Z = elevationMm for accurate stone size
+  // while keeping table-plane Z=0 homography for marker exclusion & halo sampling!
+  const elevated = shiftHomographyToElevation(marker.homographyMmToPx, w, h, elevationMm);
+  const H_stone_px_to_mm = elevated ? elevated.pxToMm : H_px_to_mm;
+  const H_stone_mm_to_px = elevated ? elevated.mmToPx : marker.homographyMmToPx;
+
+  // Project stone boundary points into flat real-world millimeter coordinates at stone elevation
   const mmPts: Vec2[] = [];
   for (let i = 0; i < bestBoundarySeg.length; i++) {
     const p = bestBoundarySeg[i];
     const ox = (p.x + 0.5) * invScaleX;
     const oy = (p.y + 0.5) * invScaleY;
-    const mm = applyHomography(H_px_to_mm, ox, oy);
+    const mm = applyHomography(H_stone_px_to_mm, ox, oy);
     // Sanity bound: stone within 500mm of marker
     if (Math.abs(mm.x) < 500 && Math.abs(mm.y) < 500) {
       mmPts.push(mm);
@@ -1485,24 +1576,23 @@ export function segmentAndMeasureStoneRealtime(
     return null;
   }
 
-  const H_mm_to_px = marker.homographyMmToPx;
   const boxCornersPx: [Vec2, Vec2, Vec2, Vec2] = [
-    applyHomography(H_mm_to_px, rectMm.cornersMm[0].x, rectMm.cornersMm[0].y),
-    applyHomography(H_mm_to_px, rectMm.cornersMm[1].x, rectMm.cornersMm[1].y),
-    applyHomography(H_mm_to_px, rectMm.cornersMm[2].x, rectMm.cornersMm[2].y),
-    applyHomography(H_mm_to_px, rectMm.cornersMm[3].x, rectMm.cornersMm[3].y),
+    applyHomography(H_stone_mm_to_px, rectMm.cornersMm[0].x, rectMm.cornersMm[0].y),
+    applyHomography(H_stone_mm_to_px, rectMm.cornersMm[1].x, rectMm.cornersMm[1].y),
+    applyHomography(H_stone_mm_to_px, rectMm.cornersMm[2].x, rectMm.cornersMm[2].y),
+    applyHomography(H_stone_mm_to_px, rectMm.cornersMm[3].x, rectMm.cornersMm[3].y),
   ];
 
   const majorAxisPx: [Vec2, Vec2] = [
-    applyHomography(H_mm_to_px, rectMm.majorAxisMm[0].x, rectMm.majorAxisMm[0].y),
-    applyHomography(H_mm_to_px, rectMm.majorAxisMm[1].x, rectMm.majorAxisMm[1].y),
+    applyHomography(H_stone_mm_to_px, rectMm.majorAxisMm[0].x, rectMm.majorAxisMm[0].y),
+    applyHomography(H_stone_mm_to_px, rectMm.majorAxisMm[1].x, rectMm.majorAxisMm[1].y),
   ];
   const minorAxisPx: [Vec2, Vec2] = [
-    applyHomography(H_mm_to_px, rectMm.minorAxisMm[0].x, rectMm.minorAxisMm[0].y),
-    applyHomography(H_mm_to_px, rectMm.minorAxisMm[1].x, rectMm.minorAxisMm[1].y),
+    applyHomography(H_stone_mm_to_px, rectMm.minorAxisMm[0].x, rectMm.minorAxisMm[0].y),
+    applyHomography(H_stone_mm_to_px, rectMm.minorAxisMm[1].x, rectMm.minorAxisMm[1].y),
   ];
 
-  const contourPx = hullMm.map((p) => applyHomography(H_mm_to_px, p.x, p.y));
+  const contourPx = hullMm.map((p) => applyHomography(H_stone_mm_to_px, p.x, p.y));
   const centerPx: Vec2 = {
     x: (boxCornersPx[0].x + boxCornersPx[1].x + boxCornersPx[2].x + boxCornersPx[3].x) * 0.25,
     y: (boxCornersPx[0].y + boxCornersPx[1].y + boxCornersPx[2].y + boxCornersPx[3].y) * 0.25,
@@ -1643,7 +1733,8 @@ export class RealtimeStoneTracker {
         height,
         activeMarker,
         options.sensitivity,
-        options.focusPointNorm
+        options.focusPointNorm,
+        options.elevationMm ?? 0
       );
 
       if (rawStone) {

@@ -172,12 +172,59 @@ def _estimate_tilt_metrics(marker_corners: np.ndarray) -> Tuple[float, float]:
     return estimated_tilt, round(distortion_pct, 1)
 
 
+def _shift_homography_to_elevation(
+    H_mm_to_orig: np.ndarray,
+    img_w: int,
+    img_h: int,
+    elevation_mm: float,
+) -> Optional[np.ndarray]:
+    """
+    Shift planar homography from table Z=0 up to `elevation_mm` toward the camera
+    using approximate iPhone wide-lens pinhole intrinsics (K^-1 * H = lam [r1, r2, t]).
+    Returns updated H_orig_to_mm at Z = elevation_mm, or None if elevation is zero/invalid.
+    """
+    if abs(elevation_mm) < 0.25:
+        return None
+
+    f = 0.88 * float(max(img_w, img_h))
+    cx = float(img_w) * 0.5
+    cy = float(img_h) * 0.5
+    K = np.array([[f, 0.0, cx], [0.0, f, cy], [0.0, 0.0, 1.0]], dtype=np.float64)
+    K_inv = np.linalg.inv(K)
+
+    M = K_inv @ H_mm_to_orig
+    n0 = float(np.linalg.norm(M[:, 0]))
+    n1 = float(np.linalg.norm(M[:, 1]))
+    lam = (n0 + n1) * 0.5
+    if lam < 1e-9 or n0 < 1e-9 or n1 < 1e-9:
+        return None
+
+    r1 = M[:, 0] / n0
+    r2 = M[:, 1] / n1
+    t = M[:, 2] / lam
+    if t[2] < 0:
+        r1, r2, t = -r1, -r2, -t
+
+    r3 = np.cross(r1, r2)
+    sign = -1.0 if r3[2] > 0 else 1.0
+    t_elev = t + sign * float(elevation_mm) * r3
+    if t_elev[2] <= 20.0:
+        return None
+
+    H_elev_mm_to_orig = K @ np.column_stack([r1, r2, t_elev])
+    try:
+        return np.linalg.inv(H_elev_mm_to_orig)
+    except np.linalg.LinAlgError:
+        return None
+
+
 def rectify_image_top_down(
     image_bgr: np.ndarray,
     marker_size_mm: float = 30.0,
     dictionary_name: str = "AUTO",
     target_marker_id: Optional[int] = None,
     max_output_dim: int = 1600,
+    elevation_mm: float = 0.0,
 ) -> Tuple[Optional[np.ndarray], Optional[CalibrationResult]]:
     """
     Detect ArUco marker, compute Homography (cv2.getPerspectiveTransform),
@@ -211,6 +258,15 @@ def rectify_image_top_down(
     H_orig_to_mm = cv2.getPerspectiveTransform(marker_corners, dst_mm)
 
     h_img, w_img = image_bgr.shape[:2]
+
+    # Apply 3D height/parallax compensation if stone silhouette stands above paper (e.g. Tower)
+    if abs(elevation_mm) >= 0.25:
+        try:
+            H_elev = _shift_homography_to_elevation(np.linalg.inv(H_orig_to_mm), w_img, h_img, elevation_mm)
+            if H_elev is not None:
+                H_orig_to_mm = H_elev
+        except np.linalg.LinAlgError:
+            pass
 
     # Sample perimeter of original image to determine valid world bounds safely
     # (prevents extreme perspective horizon blow-up at steep camera angles)

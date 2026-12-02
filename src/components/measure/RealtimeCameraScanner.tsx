@@ -47,6 +47,8 @@ interface RealtimeCameraScannerProps {
   dictionary: 'AUTO' | PrintableArucoDict;
   sensitivity: number;
   onChangeSensitivity: (sens: number) => void;
+  elevationMm: number;
+  onChangeElevationMm: (elevMm: number) => void;
   onCaptureToWorkspace?: (snapshot: CapturedRealtimeSnapshot) => void;
   autoBroadcastToMac?: boolean;
   streamRoomId?: string;
@@ -60,6 +62,8 @@ export default function RealtimeCameraScanner({
   dictionary,
   sensitivity,
   onChangeSensitivity,
+  elevationMm,
+  onChangeElevationMm,
   onCaptureToWorkspace,
   autoBroadcastToMac = false,
   streamRoomId = DEFAULT_MEASURE_ROOM,
@@ -81,6 +85,7 @@ export default function RealtimeCameraScanner({
     markerSizeMm,
     dictionary,
     sensitivity,
+    elevationMm,
     focusPointNorm: null as Vec2 | null,
     frozen: false,
     manualAbMode: false,
@@ -92,6 +97,7 @@ export default function RealtimeCameraScanner({
   const [cameraReady, setCameraReady] = useState(false);
   const [frozen, setFrozen] = useState(false);
   const [showControls, setShowControls] = useState(false);
+  const [caliperTrueMm, setCaliperTrueMm] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
@@ -166,11 +172,12 @@ export default function RealtimeCameraScanner({
     optionsRef.current.markerSizeMm = markerSizeMm;
     optionsRef.current.dictionary = dictionary;
     optionsRef.current.sensitivity = sensitivity;
+    optionsRef.current.elevationMm = elevationMm;
     optionsRef.current.focusPointNorm = focusPointNorm;
     optionsRef.current.frozen = frozen;
     optionsRef.current.manualAbMode = manualAbMode;
     optionsRef.current.manualPtsWork = manualPtsWork;
-  }, [markerSizeMm, dictionary, sensitivity, focusPointNorm, frozen, manualAbMode, manualPtsWork]);
+  }, [markerSizeMm, dictionary, sensitivity, elevationMm, focusPointNorm, frozen, manualAbMode, manualPtsWork]);
 
   // Helper: map working frame coordinate <-> screen CSS coordinate under object-cover
   const getCoverTransform = useCallback(
@@ -332,6 +339,7 @@ export default function RealtimeCameraScanner({
                 markerSizeMm: optionsRef.current.markerSizeMm,
                 dictionary: optionsRef.current.dictionary,
                 sensitivity: optionsRef.current.sensitivity,
+                elevationMm: optionsRef.current.elevationMm,
                 focusPointNorm: optionsRef.current.focusPointNorm,
               });
 
@@ -707,22 +715,35 @@ export default function RealtimeCameraScanner({
 
           {/* EXPANDABLE SETTINGS DRAWER OVERLAY */}
           {showControls && (
-            <div className="absolute top-[calc(4.25rem+env(safe-area-inset-top))] right-3.5 left-3.5 sm:left-auto sm:w-80 bg-zinc-900/92 backdrop-blur-md border border-white/15 rounded-2xl p-4 space-y-3.5 z-20">
+            <div className="absolute top-[calc(4.25rem+env(safe-area-inset-top))] right-3.5 left-3.5 sm:left-auto sm:w-80 bg-zinc-900/95 backdrop-blur-md border border-white/15 rounded-2xl p-4 space-y-3.5 z-20 max-h-[65dvh] overflow-y-auto">
+              {/* 1. True Printed Marker Size */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-zinc-300">
-                  <span>ขนาดสี่เหลี่ยมดำ ArUco</span>
-                  <span className="font-mono tabular-nums font-semibold text-white">
-                    {markerSizeMm} mm
-                  </span>
+                  <span>ขนาดสี่เหลี่ยมดำ ArUco จริง</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={5}
+                      max={200}
+                      step={0.1}
+                      value={markerSizeMm}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!isNaN(v) && v >= 5) onChangeMarkerSizeMm(Math.round(v * 10) / 10);
+                      }}
+                      className="w-16 px-2 py-0.5 rounded bg-zinc-800 border border-white/20 text-right font-mono text-xs text-white"
+                    />
+                    <span className="text-[11px] text-zinc-400">mm</span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {[20, 30, 40, 50].map((v) => (
+                  {[27, 30, 40, 50].map((v) => (
                     <button
                       key={v}
                       type="button"
                       onClick={() => onChangeMarkerSizeMm(v)}
-                      className={`min-h-[38px] rounded-lg text-xs font-mono tabular-nums border transition ${
-                        markerSizeMm === v
+                      className={`min-h-[34px] rounded-lg text-xs font-mono tabular-nums border transition ${
+                        Math.abs(markerSizeMm - v) < 0.15
                           ? 'bg-white text-zinc-900 border-white font-semibold'
                           : 'bg-zinc-800/80 text-zinc-200 border-white/10'
                       }`}
@@ -733,7 +754,87 @@ export default function RealtimeCameraScanner({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              {/* 2. Stone Thickness / Elevation Parallax Compensation */}
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <div className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>ชดเชยความหนาหิน/ทรง Tower</span>
+                  <span className="font-mono tabular-nums font-semibold text-emerald-300">
+                    +{elevationMm} mm
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: 'แบน', val: 0 },
+                    { label: 'Palm', val: 8 },
+                    { label: 'Tower', val: 16 },
+                    { label: 'สูงมาก', val: 24 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.val}
+                      type="button"
+                      onClick={() => onChangeElevationMm(preset.val)}
+                      className={`min-h-[34px] rounded-lg text-[11px] border transition ${
+                        elevationMm === preset.val
+                          ? 'bg-emerald-500 text-zinc-950 border-emerald-400 font-semibold'
+                          : 'bg-zinc-800/80 text-zinc-200 border-white/10'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={36}
+                  step={1}
+                  value={elevationMm}
+                  onChange={(e) => onChangeElevationMm(parseInt(e.target.value, 10))}
+                  className="w-full accent-emerald-400"
+                />
+              </div>
+
+              {/* 3. One-Tap Caliper Reference Calibration */}
+              {(hud.lengthMm !== null || manualDistMm !== null) && (
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="text-[11px] text-zinc-300">
+                    เทียบสเกลจากเวอร์เนีย (ตอนนี้อ่านได้{' '}
+                    <span className="font-mono text-white">
+                      {(manualAbMode && manualDistMm !== null ? manualDistMm : hud.lengthMm)?.toFixed(1)}
+                    </span>{' '}
+                    mm)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step={0.1}
+                      placeholder="ค่าจริงจากเวอร์เนีย เช่น 87.5"
+                      value={caliperTrueMm}
+                      onChange={(e) => setCaliperTrueMm(e.target.value)}
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-zinc-800 border border-white/20 text-xs font-mono text-white placeholder:text-zinc-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const measured =
+                          manualAbMode && manualDistMm !== null ? manualDistMm : hud.lengthMm;
+                        const actual = parseFloat(caliperTrueMm);
+                        if (measured && actual > 5 && measured > 5) {
+                          const calibrated = Math.round(markerSizeMm * (actual / measured) * 10) / 10;
+                          onChangeMarkerSizeMm(Math.max(5, Math.min(200, calibrated)));
+                          setCaliperTrueMm('');
+                        }
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-purple-600 text-white text-xs font-medium shrink-0"
+                    >
+                      ปรับเทียบ
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 4. Sensitivity */}
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
                 <div className="flex items-center justify-between text-xs text-zinc-300">
                   <span>ความไวจับขอบหิน (หินสีอ่อน/ใส)</span>
                   <span className="font-mono tabular-nums text-white">

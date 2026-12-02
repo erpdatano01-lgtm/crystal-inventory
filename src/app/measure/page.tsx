@@ -95,11 +95,45 @@ export default function StoneMeasurePage() {
   const [health, setHealth] = useState<CvHealthStatus>({ online: false });
   const [checkingHealth, setCheckingHealth] = useState(true);
 
-  // Calibration & segmentation parameters
+  // Calibration & segmentation parameters (persisted in localStorage)
   const [markerSizeMm, setMarkerSizeMm] = useState<number>(30);
+  const [elevationMm, setElevationMm] = useState<number>(0);
   const [dictionary, setDictionary] = useState<ArucoDictionary>('AUTO');
   const [segMode, setSegMode] = useState<SegmentationMode>('auto_grabcut');
   const [sensitivity, setSensitivity] = useState<number>(0.5);
+  const [caliperTrueMm, setCaliperTrueMm] = useState<string>('');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('crystal_measure_prefs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.markerSizeMm === 'number' && parsed.markerSizeMm >= 5) {
+          setMarkerSizeMm(parsed.markerSizeMm);
+        }
+        if (typeof parsed.elevationMm === 'number' && parsed.elevationMm >= 0) {
+          setElevationMm(parsed.elevationMm);
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setPrefsLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    try {
+      localStorage.setItem(
+        'crystal_measure_prefs_v1',
+        JSON.stringify({ markerSizeMm, elevationMm })
+      );
+    } catch {
+      // ignore
+    }
+  }, [markerSizeMm, elevationMm, prefsLoaded]);
 
   // Current image & CV result state
   const [sourceFile, setSourceFile] = useState<File | null>(null);
@@ -174,6 +208,7 @@ export default function StoneMeasurePage() {
         fd.append('dictionary', dict);
         fd.append('segmentation_mode', mode);
         fd.append('sensitivity', String(sens));
+        fd.append('elevation_mm', String(elevationMm));
 
         const res = await fetch('/api/measure', {
           method: 'POST',
@@ -211,7 +246,7 @@ export default function StoneMeasurePage() {
         setMeasuring(false);
       }
     },
-    [markerSizeMm, dictionary, segMode, sensitivity]
+    [markerSizeMm, dictionary, segMode, sensitivity, elevationMm]
   );
 
   const handleSelectFile = useCallback(
@@ -541,6 +576,7 @@ export default function StoneMeasurePage() {
                     markerSizeMm={markerSizeMm}
                     dictionary={dictionary}
                     sensitivity={sensitivity}
+                    elevationMm={elevationMm}
                     onStop={() => setReceivingRemote(false)}
                     onCaptureFrame={(file) => {
                       setReceivingRemote(false);
@@ -1057,19 +1093,22 @@ export default function StoneMeasurePage() {
                       type="number"
                       min={5}
                       max={300}
-                      step={0.5}
+                      step={0.1}
                       value={markerSizeMm}
-                      onChange={(e) => setMarkerSizeMm(Math.max(5, Number(e.target.value) || 30))}
-                      className="w-28 h-10 px-3 rounded-xl border border-zinc-300 bg-white text-sm font-mono tabular-nums font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-purple-600/25 focus:border-purple-600"
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!isNaN(v) && v >= 5) setMarkerSizeMm(Math.round(v * 10) / 10);
+                      }}
+                      className="w-24 h-10 px-3 rounded-xl border border-zinc-300 bg-white text-sm font-mono tabular-nums font-semibold text-zinc-900 focus:outline-none focus:ring-2 focus:ring-purple-600/25 focus:border-purple-600"
                     />
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {[30, 40, 50].map((v) => (
+                      {[27, 30, 40, 50].map((v) => (
                         <button
                           key={v}
                           type="button"
                           onClick={() => setMarkerSizeMm(v)}
                           className={`min-h-[36px] px-2.5 rounded-lg text-xs font-mono tabular-nums border transition ${
-                            markerSizeMm === v
+                            Math.abs(markerSizeMm - v) < 0.15
                               ? 'bg-zinc-900 text-white border-zinc-900'
                               : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
                           }`}
@@ -1080,9 +1119,93 @@ export default function StoneMeasurePage() {
                     </div>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    วัดด้วยไม้บรรทัดจริงหลังพิมพ์ เช่น 30 mm (3 cm) หรือ 50 mm (5 cm)
+                    สำคัญ: เครื่องพิมพ์มักย่อแผ่น 30mm เหลือ ~27mm — ใช้เวอร์เนียวัดกรอบดำจริงก่อนกรอกเพื่อความแม่นยำสูงสุด
                   </p>
                 </div>
+
+                {/* 3D Stone Height / Thickness Parallax Compensation */}
+                <div className="space-y-1.5 pt-2 border-t border-zinc-100">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="stone-elev" className="font-medium text-zinc-700">
+                      ชดเชยความสูงสันหิน/ทรง Tower เหนือพื้น
+                    </label>
+                    <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                      +{elevationMm} mm
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { label: 'แบน 0', val: 0 },
+                      { label: 'Palm 8', val: 8 },
+                      { label: 'Tower 16', val: 16 },
+                      { label: 'สูง 24', val: 24 },
+                    ].map((p) => (
+                      <button
+                        key={p.val}
+                        type="button"
+                        onClick={() => setElevationMm(p.val)}
+                        className={`min-h-[34px] px-2 rounded-lg text-[11px] font-medium border transition ${
+                          elevationMm === p.val
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="stone-elev"
+                    type="range"
+                    min={0}
+                    max={36}
+                    step={1}
+                    value={elevationMm}
+                    onChange={(e) => setElevationMm(parseInt(e.target.value, 10))}
+                    className="w-full accent-emerald-600"
+                  />
+                  <p className="text-[11px] text-zinc-400">
+                    สำหรับหินแท่งสูง/Tower ขอบหินอยู่สูงกว่ากระดาษ ทำให้กล้องเห็นใหญ่กว่าจริง ~5–8% ปรับค่านี้เพื่อหักลบอัตโนมัติ
+                  </p>
+                </div>
+
+                {/* One-Tap Caliper Reference Calibration */}
+                {activeStone && (
+                  <div className="space-y-1.5 pt-2 border-t border-zinc-100">
+                    <div className="text-[11px] font-medium text-zinc-700">
+                      ปรับเทียบสเกลจากเวอร์เนีย (ตอนนี้อ่านได้ {activeStone.length_mm.toFixed(1)} mm)
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step={0.1}
+                        placeholder="กรอกค่าจริง เช่น 87.5"
+                        value={caliperTrueMm}
+                        onChange={(e) => setCaliperTrueMm(e.target.value)}
+                        className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-zinc-300 bg-white text-xs font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const actual = parseFloat(caliperTrueMm);
+                          if (actual > 5 && activeStone.length_mm > 5) {
+                            const nextSize =
+                              Math.round(markerSizeMm * (actual / activeStone.length_mm) * 10) / 10;
+                            const clamped = Math.max(5, Math.min(200, nextSize));
+                            setMarkerSizeMm(clamped);
+                            setCaliperTrueMm('');
+                            if (sourceFile) {
+                              runMeasurement(sourceFile, { markerSize: clamped });
+                            }
+                          }
+                        }}
+                        className="h-9 px-3 rounded-xl bg-zinc-900 text-white text-xs font-medium shrink-0 hover:bg-zinc-800 transition"
+                      >
+                        ปรับเทียบอัตโนมัติ
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* ArUco Dictionary */}
                 <div className="space-y-1.5">
@@ -1226,6 +1349,8 @@ export default function StoneMeasurePage() {
         dictionary={dictionary}
         sensitivity={sensitivity}
         onChangeSensitivity={setSensitivity}
+        elevationMm={elevationMm}
+        onChangeElevationMm={setElevationMm}
         autoBroadcastToMac={autoBroadcastToMac}
         streamRoomId={DEFAULT_MEASURE_ROOM}
         onCaptureToWorkspace={health.online ? ({ file }) => handleSelectFile(file) : undefined}

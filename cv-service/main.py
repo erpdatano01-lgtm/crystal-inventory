@@ -125,6 +125,7 @@ async def measure_stone_endpoint(
     dictionary: str = Form("AUTO"),
     segmentation_mode: str = Form("auto_grabcut"),
     sensitivity: float = Form(0.5),
+    elevation_mm: float = Form(0.0),
     marker_id: Optional[int] = Form(None),
 ) -> Dict:
     t0 = time.perf_counter()
@@ -149,6 +150,7 @@ async def measure_stone_endpoint(
         dictionary_name=dictionary,
         target_marker_id=marker_id,
         max_output_dim=1600,
+        elevation_mm=elevation_mm,
     )
 
     if rectified_bgr is None or calib is None:
