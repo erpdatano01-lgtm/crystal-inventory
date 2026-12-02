@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import ManualCaliperCanvas, { computeLineMm } from '@/components/measure/ManualCaliperCanvas';
 import ArucoPrintSheetModal from '@/components/measure/ArucoPrintSheetModal';
@@ -157,6 +158,7 @@ export default function StoneMeasurePage() {
   const [showRealtimeScanner, setShowRealtimeScanner] = useState(false);
   const [autoBroadcastToMac, setAutoBroadcastToMac] = useState(false);
   const [receivingRemote, setReceivingRemote] = useState(false);
+  const [devPreviewOpen, setDevPreviewOpen] = useState(false);
 
   const checkHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -384,9 +386,9 @@ export default function StoneMeasurePage() {
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900">
                   วัดขนาดหินด้วยกล้อง
                 </h1>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span>Real-Time AR พร้อมใช้งาน</span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span>ยังไม่พร้อมใช้งานจริง (Prototype)</span>
                 </span>
                 <button
                   type="button"
@@ -423,40 +425,92 @@ export default function StoneMeasurePage() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setReceivingRemote((v) => !v)}
-                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium transition ${
-                  receivingRemote
-                    ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                    : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-100'
-                }`}
-              >
-                <Radio className={`w-4 h-4 ${receivingRemote ? 'animate-pulse' : 'text-emerald-600'}`} />
-                <span>{receivingRemote ? 'กำลังรับสัญญาณกล้องสด...' : 'รับสัญญาณกล้องสด'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowPrintModal(true)}
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-xs sm:text-sm font-medium transition"
-              >
-                <Printer className="w-4 h-4 text-zinc-600" />
-                <span>พิมพ์แผ่น ArUco</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoBroadcastToMac(false);
-                  setShowRealtimeScanner(true);
-                }}
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs sm:text-sm font-medium transition"
-              >
-                <ScanLine className="w-4 h-4" />
-                <span>สแกนกล้องสด</span>
-              </button>
-            </div>
+            {devPreviewOpen && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setReceivingRemote((v) => !v)}
+                  className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium transition ${
+                    receivingRemote
+                      ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                      : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-100'
+                  }`}
+                >
+                  <Radio className={`w-4 h-4 ${receivingRemote ? 'animate-pulse' : 'text-emerald-600'}`} />
+                  <span>{receivingRemote ? 'กำลังรับสัญญาณกล้องสด...' : 'รับสัญญาณกล้องสด'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintModal(true)}
+                  className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-100 text-xs sm:text-sm font-medium transition"
+                >
+                  <Printer className="w-4 h-4 text-zinc-600" />
+                  <span>พิมพ์แผ่น ArUco</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoBroadcastToMac(false);
+                    setShowRealtimeScanner(true);
+                  }}
+                  className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-xs sm:text-sm font-medium transition"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span>สแกนกล้องสด</span>
+                </button>
+              </div>
+            )}
           </header>
+
+          {!devPreviewOpen ? (
+            <section className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-10 max-w-2xl mx-auto text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-lg sm:text-xl font-semibold text-zinc-900">
+                  ระบบวัดขนาดหินด้วยกล้อง ยังไม่พร้อมใช้งาน
+                </h2>
+                <p className="text-sm text-zinc-600 leading-relaxed">
+                  การลงขนาดสินค้าเพื่อขายต้องใช้ตัวเลขที่แม่นยำชัดเจน แต่การวัดด้วยกล้องเดี่ยว (ArUco Monocular Vision) ยังมีความคลาดเคลื่อนจากความสูง/ความหนาของหิน 3 มิติ (เช่น ทรง Tower, ลูกแก้ว) และสเกลการพิมพ์
+                </p>
+                <p className="text-xs text-zinc-500">
+                  กรุณาใช้เวอร์เนียคาลิเปอร์หรือไม้บรรทัดวัดจริงก่อนบันทึกขนาดลงคลังสินค้า
+                </p>
+              </div>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/products"
+                  className="inline-flex items-center justify-center min-h-[42px] px-5 py-2 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 text-sm font-medium transition"
+                >
+                  กลับไปคลังหิน &amp; คริสตัล
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewOpen(true)}
+                  className="inline-flex items-center justify-center min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-50 text-xs font-medium transition"
+                >
+                  เปิดหน้าทดลอง (สำหรับทดสอบระบบเท่านั้น)
+                </button>
+              </div>
+            </section>
+          ) : (
+            <>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    <strong>โหมดทดลองพัฒนา (Prototype):</strong> ยังไม่แนะนำให้ใช้ค่าจากกล้องลงขายจริง กรุณาตรวจซ้ำด้วยเวอร์เนียทุกครั้ง
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDevPreviewOpen(false)}
+                  className="text-amber-900 font-medium underline shrink-0"
+                >
+                  ซ่อนหน้าทดลอง
+                </button>
+              </div>
 
           {/* Hidden native high-res file input (no compression for iPhone 15 sharpness) */}
           <input
@@ -1319,6 +1373,8 @@ export default function StoneMeasurePage() {
               </div>
             </aside>
           </div>
+            </>
+          )}
         </div>
       </main>
 
