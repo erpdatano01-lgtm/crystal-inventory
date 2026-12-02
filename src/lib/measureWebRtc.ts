@@ -82,7 +82,7 @@ export function startLiveVideoSender(
   stream: MediaStream,
   roomId: string,
   onStatus: (status: StreamLinkStatus, message?: string) => void,
-  options?: { includeAudio?: boolean }
+  options?: { includeAudio?: boolean; preferHighFps?: boolean }
 ): () => void {
   let stopped = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -112,6 +112,7 @@ export function startLiveVideoSender(
       onStatus('connecting', 'กำลังสร้างช่องส่งสัญญาณ...');
       pc = new RTCPeerConnection(MEASURE_RTC_CONFIG);
 
+      const preferHighFps = options?.preferHighFps ?? true;
       const tracks = options?.includeAudio
         ? stream.getTracks()
         : stream.getVideoTracks();
@@ -119,7 +120,8 @@ export function startLiveVideoSender(
       tracks.forEach((track) => {
         if (track.kind === 'video' && 'contentHint' in track) {
           try {
-            track.contentHint = 'detail';
+            // 'motion' tells WebRTC encoder to preserve 60fps instead of dropping frames
+            track.contentHint = preferHighFps ? 'motion' : 'detail';
           } catch {
             // ignore
           }
@@ -140,7 +142,9 @@ export function startLiveVideoSender(
             params.encodings[0].maxBitrate = 6_000_000;
             params.encodings[0].maxFramerate = 60;
             params.encodings[0].scaleResolutionDownBy = 1;
-            params.degradationPreference = 'maintain-resolution';
+            params.degradationPreference = preferHighFps
+              ? 'maintain-framerate'
+              : 'maintain-resolution';
             await sender.setParameters(params);
           } catch {
             // Some browsers ignore certain encoding fields

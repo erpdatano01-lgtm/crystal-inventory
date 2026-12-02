@@ -77,6 +77,7 @@ function RemoteCameraContent() {
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [liveFps, setLiveFps] = useState<number>(0);
+  const [sensorFps, setSensorFps] = useState<number | null>(null);
   const [videoRes, setVideoRes] = useState<string>('');
 
   // Lens & Hardware Zoom State
@@ -156,7 +157,7 @@ function RemoteCameraContent() {
     }
   }, []);
 
-  // Measure live outgoing FPS & resolution
+  // Measure true video frame rate via requestVideoFrameCallback (fallback to playbackQuality/rAF)
   useEffect(() => {
     if (status === 'idle' || status === 'error') {
       setLiveFps(0);
@@ -165,22 +166,54 @@ function RemoteCameraContent() {
 
     let cancelled = false;
     let rafId = 0;
+    let rvfcId = 0;
     let frames = 0;
     let lastTime = performance.now();
     let prevPresented = -1;
 
+    const v = videoRef.current as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: (now: number, meta: { presentedFrames?: number }) => void) => number;
+          cancelVideoFrameCallback?: (id: number) => void;
+        })
+      | null;
+
+    if (v && typeof v.requestVideoFrameCallback === 'function') {
+      const onFrame = (now: number) => {
+        if (cancelled) return;
+        if (v.videoWidth > 0) {
+          const resLabel = `${v.videoWidth}×${v.videoHeight}`;
+          setVideoRes((prev) => (prev === resLabel ? prev : resLabel));
+        }
+        frames++;
+        if (now - lastTime >= 1000) {
+          setLiveFps(Math.round((frames * 1000) / (now - lastTime)));
+          frames = 0;
+          lastTime = now;
+        }
+        rvfcId = v.requestVideoFrameCallback!(onFrame);
+      };
+      rvfcId = v.requestVideoFrameCallback(onFrame);
+      return () => {
+        cancelled = true;
+        if (typeof v.cancelVideoFrameCallback === 'function') {
+          v.cancelVideoFrameCallback(rvfcId);
+        }
+      };
+    }
+
     const tick = () => {
       if (cancelled) return;
-      const v = videoRef.current;
+      const vid = videoRef.current;
       const now = performance.now();
 
-      if (v && v.readyState >= 2 && v.videoWidth > 0) {
-        const resLabel = `${v.videoWidth}×${v.videoHeight}`;
+      if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+        const resLabel = `${vid.videoWidth}×${vid.videoHeight}`;
         setVideoRes((prev) => (prev === resLabel ? prev : resLabel));
 
         const quality =
-          typeof v.getVideoPlaybackQuality === 'function'
-            ? v.getVideoPlaybackQuality()
+          typeof vid.getVideoPlaybackQuality === 'function'
+            ? vid.getVideoPlaybackQuality()
             : null;
         if (quality && typeof quality.totalVideoFrames === 'number') {
           if (prevPresented < 0) prevPresented = quality.totalVideoFrames;
@@ -337,26 +370,49 @@ function RemoteCameraContent() {
 
         const idealW = orient === 'landscape' ? 1920 : 1080;
         const idealH = orient === 'landscape' ? 1080 : 1920;
+        const hd720W = orient === 'landscape' ? 1280 : 720;
+        const hd720H = orient === 'landscape' ? 720 : 1280;
 
-        const videoConstraints: MediaTrackConstraints =
+        const baseTarget: MediaTrackConstraints =
           deviceId && deviceId !== 'auto'
-            ? {
-                deviceId: { exact: deviceId },
-                width: { ideal: idealW },
-                height: { ideal: idealH },
-                frameRate: { ideal: 60, max: 60 },
-              }
-            : {
-                facingMode: { ideal: facing },
-                width: { ideal: idealW },
-                height: { ideal: idealH },
-                frameRate: { ideal: 60, max: 60 },
-              };
+            ? { deviceId: { exact: deviceId } }
+            : { facingMode: { ideal: facing } };
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: useMic,
-        });
+        // Try 1080p@60 first, then 720p@60 (iPhone Safari unlocks 60fps at 720p60!), then flexible ideal:60
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              ...baseTarget,
+              width: { ideal: idealW },
+              height: { ideal: idealH },
+              frameRate: { min: 45, ideal: 60 },
+            },
+            audio: useMic,
+          });
+        } catch {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                ...baseTarget,
+                width: { ideal: hd720W },
+                height: { ideal: hd720H },
+                frameRate: { min: 45, ideal: 60 },
+              },
+              audio: useMic,
+            });
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                ...baseTarget,
+                width: { ideal: idealW },
+                height: { ideal: idealH },
+                frameRate: { ideal: 60 },
+              },
+              audio: useMic,
+            });
+          }
+        }
 
         streamRef.current = stream;
         if (videoRef.current) {
@@ -364,8 +420,13 @@ function RemoteCameraContent() {
           await videoRef.current.play().catch(() => {});
         }
 
-        // Inspect zoom capabilities on the active lens track
         const vTrack = stream.getVideoTracks()[0];
+        if (vTrack && typeof vTrack.getSettings === 'function') {
+          const settings = vTrack.getSettings();
+          if (typeof settings.frameRate === 'number' && settings.frameRate > 0) {
+            setSensorFps(Math.round(settings.frameRate));
+          }
+        }
         if (vTrack && typeof vTrack.getCapabilities === 'function') {
           try {
             const caps = vTrack.getCapabilities() as MediaTrackCapabilities & {
@@ -397,7 +458,7 @@ function RemoteCameraContent() {
             if (msg) setStatusMsg(msg);
             if (st === 'error' && msg) setErrorMsg(msg);
           },
-          { includeAudio: useMic }
+          { includeAudio: useMic, preferHighFps: true }
         );
       } catch (err: any) {
         setStatus('error');
@@ -573,6 +634,7 @@ function RemoteCameraContent() {
               </p>
               <p className="text-[11px] font-mono text-zinc-400 tabular-nums">
                 {videoRes || '1920×1080'} · {liveFps > 0 ? `${liveFps} FPS` : '-- FPS'}
+                {sensorFps ? ` (กล้อง ${sensorFps}Hz)` : ''}
               </p>
             </div>
           </div>

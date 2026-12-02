@@ -1380,9 +1380,35 @@ export default function PackingPage() {
 
     let cancelled = false;
     let rafId = 0;
+    let rvfcId = 0;
+    let rvfcFrames = 0;
+    let rvfcLastAt = performance.now();
     let fpsFrames = 0;
     let fpsLastAt = performance.now();
     let prevVideoFrames = -1;
+    let hasRvfc = false;
+
+    const vWithRvfc = videoPreviewRef.current as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: (now: number) => void) => number;
+          cancelVideoFrameCallback?: (id: number) => void;
+        })
+      | null;
+
+    if (vWithRvfc && typeof vWithRvfc.requestVideoFrameCallback === 'function') {
+      hasRvfc = true;
+      const onVideoFrame = (now: number) => {
+        if (cancelled) return;
+        rvfcFrames++;
+        if (now - rvfcLastAt >= 1000) {
+          setLiveFps(Math.round((rvfcFrames * 1000) / (now - rvfcLastAt)));
+          rvfcFrames = 0;
+          rvfcLastAt = now;
+        }
+        rvfcId = vWithRvfc.requestVideoFrameCallback!(onVideoFrame);
+      };
+      rvfcId = vWithRvfc.requestVideoFrameCallback(onVideoFrame);
+    }
 
     const getGuidance = (): string => {
       if (!autoScanEnabledRef.current) return 'พักการตรวจจับบาร์โค้ดชั่วคราว (ยังอัดคลิปได้ปกติ)';
@@ -1400,28 +1426,30 @@ export default function PackingPage() {
       const work = workCanvasRef.current;
 
       if (video && overlay && video.readyState >= 2 && video.videoWidth > 0) {
-        // Measure live video FPS & resolution (once per second)
+        // Measure resolution + fallback FPS if requestVideoFrameCallback is unavailable
         const resLabel = `${video.videoWidth}×${video.videoHeight}`;
         setVideoResolution((prev) => (prev === resLabel ? prev : resLabel));
 
-        const quality =
-          typeof video.getVideoPlaybackQuality === 'function'
-            ? video.getVideoPlaybackQuality()
-            : null;
-        if (quality && typeof quality.totalVideoFrames === 'number') {
-          if (prevVideoFrames < 0) prevVideoFrames = quality.totalVideoFrames;
-          if (nowMs - fpsLastAt >= 1000) {
-            const delta = Math.max(0, quality.totalVideoFrames - prevVideoFrames);
-            setLiveFps(Math.round((delta * 1000) / (nowMs - fpsLastAt)));
-            prevVideoFrames = quality.totalVideoFrames;
-            fpsLastAt = nowMs;
-          }
-        } else {
-          fpsFrames++;
-          if (nowMs - fpsLastAt >= 1000) {
-            setLiveFps(Math.round((fpsFrames * 1000) / (nowMs - fpsLastAt)));
-            fpsFrames = 0;
-            fpsLastAt = nowMs;
+        if (!hasRvfc) {
+          const quality =
+            typeof video.getVideoPlaybackQuality === 'function'
+              ? video.getVideoPlaybackQuality()
+              : null;
+          if (quality && typeof quality.totalVideoFrames === 'number') {
+            if (prevVideoFrames < 0) prevVideoFrames = quality.totalVideoFrames;
+            if (nowMs - fpsLastAt >= 1000) {
+              const delta = Math.max(0, quality.totalVideoFrames - prevVideoFrames);
+              setLiveFps(Math.round((delta * 1000) / (nowMs - fpsLastAt)));
+              prevVideoFrames = quality.totalVideoFrames;
+              fpsLastAt = nowMs;
+            }
+          } else {
+            fpsFrames++;
+            if (nowMs - fpsLastAt >= 1000) {
+              setLiveFps(Math.round((fpsFrames * 1000) / (nowMs - fpsLastAt)));
+              fpsFrames = 0;
+              fpsLastAt = nowMs;
+            }
           }
         }
 
@@ -1502,6 +1530,9 @@ export default function PackingPage() {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      if (hasRvfc && vWithRvfc && typeof vWithRvfc.cancelVideoFrameCallback === 'function') {
+        vWithRvfc.cancelVideoFrameCallback(rvfcId);
+      }
     };
   }, [isCameraActive, recordingState, handleDecodedBarcode]);
 
