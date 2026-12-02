@@ -379,13 +379,12 @@ function RemoteCameraContent() {
             ? { deviceId: { exact: deviceId } }
             : { facingMode: { ideal: facing } };
 
-        // Try every 60fps preset in priority order: 1080p60 -> 720p60 -> 480p60 -> flexible ideal:60
+        // Always prioritize crisp 1920x1080 first so image never drops to blurry 720p
         const attempts: MediaTrackConstraints[] = [
           { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { exact: 60 } },
-          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { exact: 60 } },
           { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { min: 50, ideal: 60 } },
-          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { min: 50, ideal: 60 } },
           { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 60 } },
+          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { ideal: 60 } },
         ];
 
         let stream: MediaStream | null = null;
@@ -464,7 +463,7 @@ function RemoteCameraContent() {
             if (msg) setStatusMsg(msg);
             if (st === 'error' && msg) setErrorMsg(msg);
           },
-          { includeAudio: useMic, preferHighFps: true }
+          { includeAudio: useMic }
         );
       } catch (err: any) {
         setStatus('error');

@@ -75,6 +75,67 @@ export async function fetchSignalRoom(roomId: string): Promise<SignalRoomPayload
 }
 
 /**
+ * Inject high-bitrate & start-bitrate hints into WebRTC video SDP so the stream
+ * starts sharp immediately instead of ramping up from blocky 300kbps.
+ */
+function boostVideoSdpBitrate(sdp: string, maxKbps = 10000, startKbps = 4500): string {
+  const lines = sdp.split('\r\n');
+  const out: string[] = [];
+  let inVideo = false;
+  let addedBandwidth = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('m=')) {
+      inVideo = line.startsWith('m=video');
+      addedBandwidth = false;
+      out.push(line);
+      continue;
+    }
+    if (inVideo && line.startsWith('b=AS:')) {
+      out.push(`b=AS:${maxKbps}`);
+      addedBandwidth = true;
+      continue;
+    }
+    if (inVideo && line.startsWith('c=') && !addedBandwidth) {
+      out.push(line);
+      out.push(`b=AS:${maxKbps}`);
+      addedBandwidth = true;
+      continue;
+    }
+    if (inVideo && line.startsWith('a=fmtp:')) {
+      const hasBitrate = line.includes('x-google-max-bitrate');
+      if (!hasBitrate) {
+        out.push(
+          `${line};x-google-min-bitrate=2000;x-google-start-bitrate=${startKbps};x-google-max-bitrate=${maxKbps}`
+        );
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\r\n');
+}
+
+function preferH264Codec(pc: RTCPeerConnection) {
+  try {
+    if (typeof RTCRtpReceiver === 'undefined' || !RTCRtpReceiver.getCapabilities) return;
+    const caps = RTCRtpReceiver.getCapabilities('video');
+    if (!caps?.codecs?.length) return;
+    const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+    const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
+    if (h264.length === 0) return;
+    for (const t of pc.getTransceivers()) {
+      if (t.sender.track?.kind === 'video' && typeof t.setCodecPreferences === 'function') {
+        t.setCodecPreferences([...h264, ...others]);
+      }
+    }
+  } catch {
+    // Ignore on browsers without setCodecPreferences
+  }
+}
+
+/**
  * Starts a WebRTC Sender (iPhone) that broadcasts `stream` into `roomId`.
  * Returns a cleanup `stop()` function.
  */
@@ -82,7 +143,7 @@ export function startLiveVideoSender(
   stream: MediaStream,
   roomId: string,
   onStatus: (status: StreamLinkStatus, message?: string) => void,
-  options?: { includeAudio?: boolean; preferHighFps?: boolean }
+  options?: { includeAudio?: boolean }
 ): () => void {
   let stopped = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -112,7 +173,6 @@ export function startLiveVideoSender(
       onStatus('connecting', 'กำลังสร้างช่องส่งสัญญาณ...');
       pc = new RTCPeerConnection(MEASURE_RTC_CONFIG);
 
-      const preferHighFps = options?.preferHighFps ?? true;
       const tracks = options?.includeAudio
         ? stream.getTracks()
         : stream.getVideoTracks();
@@ -120,8 +180,8 @@ export function startLiveVideoSender(
       tracks.forEach((track) => {
         if (track.kind === 'video' && 'contentHint' in track) {
           try {
-            // 'motion' tells WebRTC encoder to preserve 60fps instead of dropping frames
-            track.contentHint = preferHighFps ? 'motion' : 'detail';
+            // 'detail' keeps barcodes, text & crystal facets razor sharp with zero blockiness
+            track.contentHint = 'detail';
           } catch {
             // ignore
           }
@@ -132,6 +192,8 @@ export function startLiveVideoSender(
         }
       });
 
+      if (pc) preferH264Codec(pc);
+
       const boostVideoQuality = async () => {
         for (const sender of videoSenders) {
           try {
@@ -139,12 +201,10 @@ export function startLiveVideoSender(
             if (!params.encodings || params.encodings.length === 0) {
               params.encodings = [{}];
             }
-            params.encodings[0].maxBitrate = 6_000_000;
+            params.encodings[0].maxBitrate = 10_000_000;
             params.encodings[0].maxFramerate = 60;
             params.encodings[0].scaleResolutionDownBy = 1;
-            params.degradationPreference = preferHighFps
-              ? 'maintain-framerate'
-              : 'maintain-resolution';
+            params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);
           } catch {
             // Some browsers ignore certain encoding fields
@@ -181,11 +241,12 @@ export function startLiveVideoSender(
       if (stopped || !pc) return;
 
       const finalOffer = pc.localDescription || offer;
+      const boostedOfferSdp = boostVideoSdpBitrate(finalOffer.sdp || '');
       const sentAt = Date.now();
       const ok = await postSignal({
         roomId,
         action: 'offer',
-        offer: { type: finalOffer.type, sdp: finalOffer.sdp, sentAt },
+        offer: { type: finalOffer.type, sdp: boostedOfferSdp, sentAt },
       });
 
       if (!ok) {
@@ -323,10 +384,11 @@ export function startLiveVideoReceiver(
       if (stopped || !pc) return;
 
       const finalAnswer = pc.localDescription || answer;
+      const boostedAnswerSdp = boostVideoSdpBitrate(finalAnswer.sdp || '');
       await postSignal({
         roomId,
         action: 'answer',
-        answer: { type: finalAnswer.type, sdp: finalAnswer.sdp, sentAt: Date.now() },
+        answer: { type: finalAnswer.type, sdp: boostedAnswerSdp, sentAt: Date.now() },
       });
     } catch (err) {
       if (!stopped) {
