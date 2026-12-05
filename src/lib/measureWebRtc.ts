@@ -108,24 +108,6 @@ function boostVideoSdpBitrate(sdp: string, maxKbps = 8000): string {
   return out.join('\r\n');
 }
 
-function preferH264Codec(pc: RTCPeerConnection) {
-  try {
-    if (typeof RTCRtpReceiver === 'undefined' || !RTCRtpReceiver.getCapabilities) return;
-    const caps = RTCRtpReceiver.getCapabilities('video');
-    if (!caps?.codecs?.length) return;
-    const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
-    const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
-    if (h264.length === 0) return;
-    for (const t of pc.getTransceivers()) {
-      if (t.sender.track?.kind === 'video' && typeof t.setCodecPreferences === 'function') {
-        t.setCodecPreferences([...h264, ...others]);
-      }
-    }
-  } catch {
-    // Ignore on browsers without setCodecPreferences
-  }
-}
-
 /**
  * Starts a WebRTC Sender (iPhone) that broadcasts `stream` into `roomId`.
  * Returns a cleanup `stop()` function.
@@ -183,7 +165,7 @@ export function startLiveVideoSender(
         }
       });
 
-      if (pc) preferH264Codec(pc);
+      // Let Safari & Chrome negotiate their highest-quality codec naturally (VP8/VP9/H264 High)
 
       const boostVideoQuality = async () => {
         for (const sender of videoSenders) {

@@ -369,22 +369,18 @@ function RemoteCameraContent() {
           );
         }
 
-        const idealW = orient === 'landscape' ? 1920 : 1080;
-        const idealH = orient === 'landscape' ? 1080 : 1920;
-        const hd720W = orient === 'landscape' ? 1280 : 720;
-        const hd720H = orient === 'landscape' ? 720 : 1280;
+        // Always request native sensor 1920x1080 (swapping to 1080x1920 causes iOS WebKit to drop to low-res!)
+        const idealW = 1920;
+        const idealH = 1080;
 
         const baseTarget: MediaTrackConstraints =
           deviceId && deviceId !== 'auto'
             ? { deviceId: { exact: deviceId } }
             : { facingMode: { ideal: facing } };
 
-        // Always prioritize crisp 1920x1080 first so image never drops to blurry 720p
         const attempts: MediaTrackConstraints[] = [
-          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { exact: 60 } },
-          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { min: 50, ideal: 60 } },
           { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 60 } },
-          { ...baseTarget, width: { ideal: hd720W }, height: { ideal: hd720H }, frameRate: { ideal: 60 } },
+          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 30 } },
         ];
 
         let stream: MediaStream | null = null;
