@@ -38,6 +38,7 @@ import {
   Save,
   ChevronLeft,
   ChevronRight,
+  ScanLine,
 } from 'lucide-react';
 import GoogleSheetsModal from '@/components/GoogleSheetsModal';
 
@@ -359,6 +360,15 @@ export default function ExpensesPage() {
               <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
               <span>Sheets</span>
             </button>
+
+            <Link
+              href="/expenses/intake"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-semibold text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+              title="อัปโหลดรูปใบเสร็จ แกะรายการ และนำเข้าสต็อกแบบนับชิ้น"
+            >
+              <ScanLine className="w-3.5 h-3.5 text-purple-600" />
+              <span>สแกนบิลเข้าสต็อก</span>
+            </Link>
 
             <button
               type="button"

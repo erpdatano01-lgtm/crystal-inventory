@@ -23,6 +23,7 @@ import {
   Lock,
   Layers,
   Ruler,
+  ScanLine,
   type LucideIcon,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -171,6 +172,14 @@ export default function Navbar() {
           mobileLabel: 'รายจ่าย',
           sublabel: 'Expenses & Lots',
           icon: Receipt,
+        },
+        {
+          href: '/expenses/intake',
+          label: 'สแกนบิลเข้าสต็อก',
+          mobileLabel: 'สแกนบิล',
+          sublabel: 'OCR ใบเสร็จ & รับของรายชิ้น',
+          icon: ScanLine,
+          isSubItem: true,
         },
       ],
     },
@@ -475,7 +484,12 @@ export default function Navbar() {
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe">
         <div className="grid grid-cols-8 h-16 px-0.5">
           {flatNavLinks
-            .filter((l) => l.href !== '/settings' && l.href !== '/measure')
+            .filter(
+              (l) =>
+                l.href !== '/settings' &&
+                l.href !== '/measure' &&
+                l.href !== '/expenses/intake'
+            )
             .map((link) => {
             const Icon = link.icon;
             const isActive = pathname === link.href;
