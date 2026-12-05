@@ -69,9 +69,9 @@ const FREEBIE_ORDERS: FreebieOrder[] = [
     id: 'ORDER-2',
     orderNumber: 2,
     title: 'แม่เหล็กสโนว์แมน & ต้นคริสต์มาสหมี (Shopee รวม 2 หน้า 1/2, 2/2)',
-    shortTitle: 'บิล 2: แม่เหล็กติดตู้เย็นคริสต์มาส (฿315 • 8 แบบ / 26 ชิ้น)',
+    shortTitle: 'บิล 2: แม่เหล็กติดตู้เย็นคริสต์มาส (฿315 • 5 รหัส / 26 ชิ้น)',
     amount: 315,
-    itemCount: 8,
+    itemCount: 5,
     files: 'File 23, 24',
     vendor: 'Shopee (Guofu Studio)',
     receiptUrls: [
@@ -79,7 +79,7 @@ const FREEBIE_ORDERS: FreebieOrder[] = [
       'https://pub-711c228c01bd46028816ac394ae8af33.r2.dev/receipts/2026-11/order_24.jpg',
     ],
     skus: [
-      'GIFT-MAG-001', 'GIFT-MAG-002', 'GIFT-MAG-003', 'GIFT-MAG-004',
+      'GIFT-MAG-001',
       'GIFT-MAG-005', 'GIFT-MAG-006', 'GIFT-MAG-007', 'GIFT-MAG-008',
     ],
   },
