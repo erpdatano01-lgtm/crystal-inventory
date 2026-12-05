@@ -159,6 +159,7 @@ export default function ReceiptIntakePage() {
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   // Scanning state
+  const [autoScanOnUpload, setAutoScanOnUpload] = useState(true);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [scanStageText, setScanStageText] = useState('');
@@ -319,7 +320,7 @@ export default function ReceiptIntakePage() {
   }, [rows, proratedMap, numericNetTotal]);
 
   // ------------------------------------------------------------------
-  // Receipt File Upload (Compress WebP -> /api/upload + Keep Base64 for OCR/AI)
+  // Receipt File Upload (Compress WebP -> /api/upload + Auto-Scan)
   // ------------------------------------------------------------------
   const handleAddFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
@@ -334,65 +335,106 @@ export default function ReceiptIntakePage() {
       });
     }
 
+    const newlyPrepared: UploadedReceiptFile[] = [];
+
     for (const file of selected) {
       const id = `rcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const localPreviewUrl = URL.createObjectURL(file);
-
-      let base64 = '';
-      let mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' = 'image/jpeg';
 
       try {
         // Compress slightly (max 1600px) to keep OCR crisp while staying well under payload limits
         const compressed = await compressAndConvertToWebP(file, 1600, 0.88);
         const encoded = await fileToBase64(compressed.file);
-        base64 = encoded.base64;
-        mimeType = encoded.mimeType;
 
-        setReceiptFiles((prev) => [
-          ...prev,
-          {
-            id,
-            name: file.name,
-            previewUrl: localPreviewUrl,
-            r2Url: null,
-            base64,
-            mimeType,
-            status: 'uploading',
-          },
-        ]);
+        const entry: UploadedReceiptFile = {
+          id,
+          name: file.name || `receipt-${Date.now()}.webp`,
+          previewUrl: localPreviewUrl,
+          r2Url: null,
+          base64: encoded.base64,
+          mimeType: encoded.mimeType,
+          status: 'uploading',
+        };
+        newlyPrepared.push(entry);
+
+        setReceiptFiles((prev) => [...prev, entry]);
 
         const formData = new FormData();
         formData.append('file', compressed.file);
         formData.append('folder', 'receipts');
 
-        const uploadRes = await fetch('/api/upload', {
+        void fetch('/api/upload', {
           method: 'POST',
           body: formData,
-        });
-
-        if (!uploadRes.ok) {
-          const errJson = await uploadRes.json().catch(() => ({}));
-          throw new Error(errJson.error || 'อัปโหลดรูปใบเสร็จไม่สำเร็จ');
-        }
-
-        const uploadData = await uploadRes.json();
-        setReceiptFiles((prev) =>
-          prev.map((item) =>
-            item.id === id
-              ? { ...item, r2Url: uploadData.url, status: 'ready' }
-              : item
-          )
-        );
+        })
+          .then(async (uploadRes) => {
+            if (!uploadRes.ok) {
+              const errJson = await uploadRes.json().catch(() => ({}));
+              throw new Error(errJson.error || 'อัปโหลดรูปใบเสร็จไม่สำเร็จ');
+            }
+            const uploadData = await uploadRes.json();
+            setReceiptFiles((prev) =>
+              prev.map((item) =>
+                item.id === id
+                  ? { ...item, r2Url: uploadData.url, status: 'ready' }
+                  : item
+              )
+            );
+          })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'อัปโหลดล้มเหลว';
+            setReceiptFiles((prev) =>
+              prev.map((item) =>
+                item.id === id ? { ...item, status: 'error', errorMessage: msg } : item
+              )
+            );
+          });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'อัปโหลดล้มเหลว';
-        setReceiptFiles((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...item, status: 'error', errorMessage: msg } : item
-          )
-        );
+        const msg = err instanceof Error ? err.message : 'อ่านไฟล์รูปไม่สำเร็จ';
+        setReceiptFiles((prev) => [
+          ...prev,
+          {
+            id,
+            name: file.name || 'receipt.jpg',
+            previewUrl: localPreviewUrl,
+            r2Url: null,
+            base64: '',
+            mimeType: 'image/jpeg',
+            status: 'error',
+            errorMessage: msg,
+          },
+        ]);
       }
     }
+
+    if (autoScanOnUpload && newlyPrepared.length > 0 && !isScanning) {
+      const combined = [...receiptFiles, ...newlyPrepared];
+      await runReceiptScan(combined);
+    }
   };
+
+  // Support Ctrl+V / Cmd+V screenshot paste anywhere on the page
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (successResult) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        void handleAddFiles(imageFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
 
   const removeReceiptFile = (id: string) => {
     setReceiptFiles((prev) => {
@@ -468,8 +510,9 @@ export default function ReceiptIntakePage() {
   // ------------------------------------------------------------------
   // Dual-Mode Receipt Scan (Server AI Vision -> Local Tesseract.js OCR Fallback)
   // ------------------------------------------------------------------
-  const handleScanReceipts = async () => {
-    const readyFiles = receiptFiles.filter((f) => f.base64);
+  const runReceiptScan = async (filesOverride?: UploadedReceiptFile[]) => {
+    const sourceFiles = filesOverride ?? receiptFiles;
+    const readyFiles = sourceFiles.filter((f) => f.base64);
     if (readyFiles.length === 0) {
       setScanNotice({
         type: 'error',
@@ -1029,8 +1072,8 @@ export default function ReceiptIntakePage() {
 
                   <button
                     type="button"
-                    disabled={isScanning || receiptFiles.length === 0 || receiptFiles.some((f) => f.status === 'uploading')}
-                    onClick={handleScanReceipts}
+                    disabled={isScanning || receiptFiles.length === 0}
+                    onClick={() => void runReceiptScan()}
                     className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
                   >
                     {isScanning ? (
@@ -1038,7 +1081,7 @@ export default function ReceiptIntakePage() {
                     ) : (
                       <ScanLine className="w-3.5 h-3.5" />
                     )}
-                    <span>{isScanning ? 'กำลังอ่านใบเสร็จ...' : 'อ่านใบเสร็จอัตโนมัติ'}</span>
+                    <span>{isScanning ? 'กำลังอ่านใบเสร็จ...' : 'สแกนซ้ำอีกครั้ง'}</span>
                   </button>
                 </div>
               </div>
@@ -1106,8 +1149,20 @@ export default function ReceiptIntakePage() {
                   </button>
 
                   <span className="text-xs text-slate-500">
-                    หรือลากไฟล์รูปมาวางตรงนี้
+                    หรือลากไฟล์รูปมาวาง / กด Ctrl+V (Cmd+V) วางรูปจากคลิปบอร์ด — สแกนให้อัตโนมัติทันที
                   </span>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-center">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoScanOnUpload}
+                      onChange={(e) => setAutoScanOnUpload(e.target.checked)}
+                      className="w-3.5 h-3.5 text-purple-600 rounded focus:ring-purple-500"
+                    />
+                    <span>สแกนและเติมข้อมูลให้อัตโนมัติทันทีที่ใส่รูป</span>
+                  </label>
                 </div>
 
                 {/* Uploaded Receipt Thumbnails */}
@@ -2004,8 +2059,8 @@ export default function ReceiptIntakePage() {
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>
-                      บันทึกบิล{rows.length > 0 ? ` + รับเข้าสต็อก (${summaryStats.totalNewPieces.toLocaleString()} ชิ้น)` : ''}
+                      <span>
+                      ตกลง &amp; บันทึกบิล{rows.length > 0 ? ` + รับเข้าสต็อก (${summaryStats.totalNewPieces.toLocaleString()} ชิ้น)` : ''}
                     </span>
                   </>
                 )}
