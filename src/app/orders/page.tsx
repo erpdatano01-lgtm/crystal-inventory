@@ -18,8 +18,10 @@ import {
   OrderItem,
   SalesChannel,
   OrderStatus,
+  AdCampaign,
   SALES_CHANNELS_CONFIG,
   ORDER_STATUS_CONFIG,
+  CAMPAIGN_COLORS_CONFIG,
 } from '@/types';
 import {
   ShoppingBag,
@@ -91,6 +93,9 @@ export default function OrdersPage() {
   const [selectedItems, setSelectedItems] = useState<OrderItem[]>([]);
   const [orderItemFilter, setOrderItemFilter] = useState<'SALE' | 'FREEBIE' | 'ALL'>('SALE');
   const [orderItemSearch, setOrderItemSearch] = useState<string>('');
+  const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
+  const [campaignAssignments, setCampaignAssignments] = useState<Record<string, string>>({});
+  const [selectedOrderCampaign, setSelectedOrderCampaign] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOpenBoxMode, setIsOpenBoxMode] = useState(false);
   const [freeShippingThreshold, setFreeShippingThreshold] = useState<number>(1500);
@@ -130,11 +135,12 @@ export default function OrdersPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [ordRes, prodData, expData, dmgRes] = await Promise.all([
+      const [ordRes, prodData, expData, dmgRes, campRes] = await Promise.all([
         fetch('/api/orders').then((r) => r.json()),
         fetchProducts(),
         fetchExpenses(),
         fetch('/api/products/handle-damaged').then((r) => r.json()).catch(() => ({ totalDamagedLoss: 0, count: 0 })),
+        fetch('/api/campaigns').then((r) => r.json()).catch(() => ({ campaigns: [], assignments: {} })),
       ]);
       if (Array.isArray(ordRes)) setOrders(ordRes);
       setProducts(prodData);
@@ -142,6 +148,8 @@ export default function OrdersPage() {
       setDamagedLoss(Number(dmgRes?.totalDamagedLoss) || 0);
       setDamagedCount(Number(dmgRes?.count) || 0);
       setDamagedItems(Array.isArray(dmgRes?.items) ? dmgRes.items : []);
+      setCampaigns(Array.isArray(campRes?.campaigns) ? campRes.campaigns : []);
+      setCampaignAssignments(campRes?.assignments && typeof campRes.assignments === 'object' ? campRes.assignments : {});
     } catch (err) {
       console.error('Error loading data:', err);
     } finally {
@@ -285,6 +293,8 @@ export default function OrdersPage() {
 
   const netProfit = grossProfit - totalOperatingExpenses - periodDamagedLoss;
 
+  const getProductCampaignId = (p: Product) => campaignAssignments[p.id] || p.campaign_tag || '';
+
   // Filter available products for order creation modal
   const filteredOrderPickerProducts = useMemo(() => {
     let list = availableProducts;
@@ -294,15 +304,20 @@ export default function OrdersPage() {
       list = list.filter((p) => !p.sku?.startsWith('GIFT'));
     }
 
+    if (selectedOrderCampaign) {
+      list = list.filter((p) => getProductCampaignId(p) === selectedOrderCampaign);
+    }
+
     if (!orderItemSearch.trim()) return list;
     const q = orderItemSearch.toLowerCase();
     return list.filter(
       (p) =>
         p.sku.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
-        p.stone_type.toLowerCase().includes(q)
+        p.stone_type.toLowerCase().includes(q) ||
+        getProductCampaignId(p).toLowerCase().includes(q)
     );
-  }, [availableProducts, orderItemFilter, orderItemSearch]);
+  }, [availableProducts, orderItemFilter, orderItemSearch, selectedOrderCampaign, campaignAssignments]);
 
   // Handle adding an item to order
   const handleSelectItem = (prod: Product) => {
@@ -1782,6 +1797,60 @@ export default function OrdersPage() {
                       </button>
                     </div>
 
+                    {/* Campaign (จัดชุดขาย) Filter Pills */}
+                    {campaigns.length > 0 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                        <span className="text-[11px] font-semibold text-slate-500 shrink-0 pr-1">
+                          ชุดขาย:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderCampaign('')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors border ${
+                            selectedOrderCampaign === ''
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          ทุกชุด
+                        </button>
+                        {campaigns.map((camp) => {
+                          const colorCfg =
+                            CAMPAIGN_COLORS_CONFIG[camp.color] || CAMPAIGN_COLORS_CONFIG.purple;
+                          const campAvailCount = availableProducts.filter(
+                            (p) =>
+                              (orderItemFilter === 'ALL' ||
+                                (orderItemFilter === 'FREEBIE'
+                                  ? p.sku?.startsWith('GIFT')
+                                  : !p.sku?.startsWith('GIFT'))) &&
+                              getProductCampaignId(p) === camp.id
+                          ).length;
+                          const active = selectedOrderCampaign === camp.id;
+                          return (
+                            <button
+                              key={camp.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedOrderCampaign(active ? '' : camp.id)
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors border ${
+                                active
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300'
+                              }`}
+                            >
+                              <span className={`w-2 h-2 rounded-full ${active ? 'bg-white' : colorCfg.dotClass}`} />
+                              <span className="font-mono">{camp.id}</span>
+                              <span className="truncate max-w-[110px]">{camp.name}</span>
+                              <span className={`tabular-nums ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                                ({campAvailCount})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {/* Search box in order picker */}
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -1834,9 +1903,9 @@ export default function OrdersPage() {
                                     <span className="font-mono font-bold text-purple-700">
                                       {p.sku}
                                     </span>
-                                    {p.campaign_tag && (
-                                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
-                                        🏷️ {p.campaign_tag}
+                                    {getProductCampaignId(p) && (
+                                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md bg-purple-100 text-purple-800 border border-purple-200">
+                                        {getProductCampaignId(p)}
                                       </span>
                                     )}
                                     {isGift && (
