@@ -19,6 +19,7 @@ import {
   inferWarehouseAndCategory,
   parseThaiReceiptText,
   round2,
+  type CostAllocationMode,
   type IntakeItemMode,
   type RestockCostStrategy,
   type ParsedReceiptResult,
@@ -54,6 +55,8 @@ import {
   Sparkles,
   ExternalLink,
   Camera,
+  ImagePlus,
+  Merge,
 } from 'lucide-react';
 
 interface UploadedReceiptFile {
@@ -82,6 +85,8 @@ interface EditableIntakeRow {
   selling_price: number;
   restock_cost_strategy: RestockCostStrategy;
   storage_location: string;
+  r2_thumbnail_url: string;
+  thumbnail_uploading?: boolean;
   confidence?: number;
 }
 
@@ -190,8 +195,8 @@ export default function ReceiptIntakePage() {
   const [lotCode, setLotCode] = useState('');
   const [totalWeightGrams, setTotalWeightGrams] = useState('');
 
-  // Proration mode
-  const [autoProrate, setAutoProrate] = useState(true);
+  // Proration mode ('PROPORTIONAL' | 'EQUAL' | 'MANUAL')
+  const [costAllocationMode, setCostAllocationMode] = useState<CostAllocationMode>('PROPORTIONAL');
 
   // Line items
   const [rows, setRows] = useState<EditableIntakeRow[]>([]);
@@ -278,12 +283,12 @@ export default function ReceiptIntakePage() {
         manual_unit_cost: r.manual_unit_cost,
       })),
       numericNetTotal,
-      autoProrate
+      costAllocationMode
     );
     const map = new Map<string, (typeof results)[number]>();
     for (const res of results) map.set(res.id, res);
     return map;
-  }, [rows, numericNetTotal, autoProrate]);
+  }, [rows, numericNetTotal, costAllocationMode]);
 
   // Summary metrics
   const summaryStats = useMemo(() => {
@@ -489,6 +494,7 @@ export default function ReceiptIntakePage() {
           selling_price: 0,
           restock_cost_strategy: 'WEIGHTED_AVG',
           storage_location: '',
+          r2_thumbnail_url: '',
           confidence: it.confidence,
         };
       });
@@ -656,6 +662,58 @@ export default function ReceiptIntakePage() {
         selling_price: 0,
         restock_cost_strategy: 'WEIGHTED_AVG',
         storage_location: '',
+        r2_thumbnail_url: '',
+      },
+    ]);
+  };
+
+  const handleRowThumbnailUpload = async (rowId: string, file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const targetRow = rows.find((r) => r.id === rowId);
+    updateRow(rowId, { thumbnail_uploading: true });
+    try {
+      const compressed = await compressAndConvertToWebP(file, 900, 0.85);
+      const formData = new FormData();
+      formData.append('file', compressed.file);
+      formData.append('folder', 'products');
+      if (targetRow?.sku) formData.append('sku', targetRow.sku);
+
+      const res = await fetch('/api/upload', { method: 'POST', body: formData });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'อัปโหลดรูปสินค้าไม่สำเร็จ');
+      }
+      const data = await res.json();
+      updateRow(rowId, { r2_thumbnail_url: data.url, thumbnail_uploading: false });
+    } catch (err: unknown) {
+      updateRow(rowId, { thumbnail_uploading: false });
+      setSubmitError(err instanceof Error ? err.message : 'อัปโหลดรูปสินค้าไม่สำเร็จ');
+    }
+  };
+
+  const handleMergeAllToSingleSku = () => {
+    if (rows.length === 0) return;
+    const first = rows[0];
+    const totalPieces = rows.reduce(
+      (sum, r) => sum + Math.max(1, (r.pack_qty || 1) * (r.pieces_per_pack || 1)),
+      0
+    );
+    const grossSum = round2(rows.reduce((sum, r) => sum + (Number(r.line_subtotal) || 0), 0));
+    const firstThumb = rows.find((r) => r.r2_thumbnail_url)?.r2_thumbnail_url || '';
+
+    setCostAllocationMode('EQUAL');
+    setRows([
+      {
+        ...first,
+        id: makeRowId(),
+        mode: 'CREATE',
+        existing_product_id: '',
+        name: title.trim() || first.name,
+        pack_qty: 1,
+        pieces_per_pack: totalPieces,
+        line_subtotal: numericNetTotal > 0 ? numericNetTotal : grossSum,
+        manual_unit_cost: null,
+        r2_thumbnail_url: firstThumb,
       },
     ]);
   };
@@ -821,6 +879,7 @@ export default function ReceiptIntakePage() {
             selling_price: Math.max(0, round2(r.selling_price || 0)),
             restock_cost_strategy: r.restock_cost_strategy,
             storage_location: r.storage_location.trim() || null,
+            r2_thumbnail_url: r.r2_thumbnail_url || null,
           };
         }),
       };
@@ -1535,16 +1594,41 @@ export default function ReceiptIntakePage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={autoProrate}
-                      onChange={(e) => setAutoProrate(e.target.checked)}
-                      className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500"
-                    />
-                    <span>เฉลี่ยส่วนลด/ค่าส่งลงต้นทุนต่อชิ้นอัตโนมัติ</span>
-                  </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-50 text-xs">
+                    {(
+                      [
+                        { id: 'EQUAL', label: 'หารเท่ากันทุกชิ้น' },
+                        { id: 'PROPORTIONAL', label: 'เฉลี่ยตามราคา' },
+                        { id: 'MANUAL', label: 'กรอกทุนเอง' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setCostAllocationMode(opt.id)}
+                        className={`px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                          costAllocationMode === opt.id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {rows.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleMergeAllToSingleSku}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-xs font-semibold transition-colors cursor-pointer"
+                      title="รวมทุกรายการในบิลนี้เป็น 1 SKU เดียว แล้วหารต้นทุนเท่ากันทุกชิ้น"
+                    >
+                      <Merge className="w-3.5 h-3.5" />
+                      <span>รวมเป็น 1 รหัส SKU</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1787,86 +1871,135 @@ export default function ReceiptIntakePage() {
                             </div>
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                            <div className="sm:col-span-5">
-                              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                                ชื่อสินค้า *
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                placeholder="เช่น กล่องพัสดุ Size 0 สีบัวโรย"
-                                value={row.name}
-                                onChange={(e) => updateRow(row.id, { name: e.target.value })}
-                                className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                              />
-                            </div>
-
+                          <div className="flex flex-col sm:flex-row gap-3.5 items-start">
+                            {/* Product Card Thumbnail Uploader (shows on /freebies, /packaging, /stands cards) */}
                             {row.mode === 'CREATE' && (
-                              <>
-                                <div className="sm:col-span-3">
-                                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                                    คลังปลายทาง
+                              <div className="shrink-0">
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  รูปปกสินค้า
+                                </label>
+                                {row.r2_thumbnail_url ? (
+                                  <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                                    <img
+                                      src={row.r2_thumbnail_url}
+                                      alt={row.name || 'รูปสินค้า'}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => updateRow(row.id, { r2_thumbnail_url: '' })}
+                                      className="absolute top-1 right-1 p-1 rounded-md bg-white/90 hover:bg-rose-50 text-rose-600 border border-slate-200 cursor-pointer"
+                                      aria-label="ลบรูปสินค้า"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <label className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-200 hover:border-purple-400 bg-slate-50/70 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold text-slate-500 cursor-pointer transition-colors">
+                                    {row.thumbnail_uploading ? (
+                                      <Loader2 className="w-4 h-4 text-purple-600 animate-spin" />
+                                    ) : (
+                                      <>
+                                        <ImagePlus className="w-4 h-4 text-purple-600" />
+                                        <span>ใส่รูปปก</span>
+                                      </>
+                                    )}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        if (f) void handleRowThumbnailUpload(row.id, f);
+                                        e.target.value = '';
+                                      }}
+                                    />
                                   </label>
-                                  <select
-                                    value={row.warehouse}
-                                    onChange={(e) =>
-                                      handleWarehouseChange(
-                                        row.id,
-                                        e.target.value as WarehouseCategory
-                                      )
-                                    }
-                                    className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none font-medium"
-                                  >
-                                    {WAREHOUSE_PRESETS.map((w) => (
-                                      <option key={w.warehouse} value={w.warehouse}>
-                                        {w.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                <div className="sm:col-span-2">
-                                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                                    หมวดย่อย
-                                  </label>
-                                  <select
-                                    value={row.stone_type}
-                                    onChange={(e) =>
-                                      handleSubCategoryChange(
-                                        row.id,
-                                        row.warehouse,
-                                        e.target.value
-                                      )
-                                    }
-                                    className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                                  >
-                                    {preset.subCategories.map((sub) => (
-                                      <option key={sub.label} value={sub.label}>
-                                        {sub.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                <div className="sm:col-span-2">
-                                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                                    รหัส SKU *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    value={row.sku}
-                                    onChange={(e) =>
-                                      updateRow(row.id, {
-                                        sku: e.target.value.toUpperCase(),
-                                      })
-                                    }
-                                    className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs font-mono font-semibold text-purple-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                                  />
-                                </div>
-                              </>
+                                )}
+                              </div>
                             )}
+
+                            <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-12 gap-3">
+                              <div className="sm:col-span-5">
+                                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                  ชื่อสินค้า *
+                                </label>
+                                <input
+                                  type="text"
+                                  required
+                                  placeholder="เช่น แม่เหล็กติดตู้เย็น คริสต์มาส"
+                                  value={row.name}
+                                  onChange={(e) => updateRow(row.id, { name: e.target.value })}
+                                  className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
+                                />
+                              </div>
+
+                              {row.mode === 'CREATE' && (
+                                <>
+                                  <div className="sm:col-span-3">
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                      คลังปลายทาง
+                                    </label>
+                                    <select
+                                      value={row.warehouse}
+                                      onChange={(e) =>
+                                        handleWarehouseChange(
+                                          row.id,
+                                          e.target.value as WarehouseCategory
+                                        )
+                                      }
+                                      className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none font-medium"
+                                    >
+                                      {WAREHOUSE_PRESETS.map((w) => (
+                                        <option key={w.warehouse} value={w.warehouse}>
+                                          {w.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <div className="sm:col-span-2">
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                      หมวดย่อย
+                                    </label>
+                                    <select
+                                      value={row.stone_type}
+                                      onChange={(e) =>
+                                        handleSubCategoryChange(
+                                          row.id,
+                                          row.warehouse,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
+                                    >
+                                      {preset.subCategories.map((sub) => (
+                                        <option key={sub.label} value={sub.label}>
+                                          {sub.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  <div className="sm:col-span-2">
+                                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                      รหัส SKU *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={row.sku}
+                                      onChange={(e) =>
+                                        updateRow(row.id, {
+                                          sku: e.target.value.toUpperCase(),
+                                        })
+                                      }
+                                      className="w-full px-3 py-2 min-h-[40px] text-sm sm:text-xs font-mono font-semibold text-purple-800 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
+                                    />
+                                  </div>
+                                </>
+                              )}
+                            </div>
                           </div>
                         )}
 
@@ -1941,9 +2074,13 @@ export default function ReceiptIntakePage() {
 
                           <div className="sm:col-span-2">
                             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              {autoProrate ? 'ทุนสุทธิ/ชิ้น (อัตโนมัติ)' : 'ทุนสุทธิ/ชิ้น (กรอกเอง)'}
+                              {costAllocationMode === 'EQUAL'
+                                ? 'ทุนสุทธิ/ชิ้น (หารเท่ากัน)'
+                                : costAllocationMode === 'PROPORTIONAL'
+                                  ? 'ทุนสุทธิ/ชิ้น (อัตโนมัติ)'
+                                  : 'ทุนสุทธิ/ชิ้น (กรอกเอง)'}
                             </label>
-                            {autoProrate ? (
+                            {costAllocationMode !== 'MANUAL' ? (
                               <div className="px-3 py-2 min-h-[40px] rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center justify-between tabular-nums">
                                 <span>฿{formatUnitCost(netUnitCost)}</span>
                                 <span className="text-[10px] font-normal text-emerald-700">

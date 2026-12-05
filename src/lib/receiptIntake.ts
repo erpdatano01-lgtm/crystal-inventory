@@ -239,16 +239,27 @@ export interface ProratedRowResult {
   net_unit_cost: number;
 }
 
+export type CostAllocationMode = 'PROPORTIONAL' | 'EQUAL' | 'MANUAL';
+
 /**
  * Distributes the actual net paid bill amount (after Shopee discounts, coins,
- * vouchers, and shipping) proportionally across line items by their gross line subtotal.
- * Also converts packs into countable pieces (pack_qty * pieces_per_pack).
+ * vouchers, and shipping) across line items:
+ * - PROPORTIONAL: weighted by each row's gross line_subtotal
+ * - EQUAL: divided equally by total piece count across all rows
+ * - MANUAL: uses each row's manual_unit_cost
  */
 export function calculateProratedCosts(
   rows: ProrationInputRow[],
   netBillTotal: number,
-  autoProrate: boolean
+  allocationMode: CostAllocationMode | boolean
 ): ProratedRowResult[] {
+  const mode: CostAllocationMode =
+    typeof allocationMode === 'boolean'
+      ? allocationMode
+        ? 'PROPORTIONAL'
+        : 'MANUAL'
+      : allocationMode;
+
   const safeNetTotal = Math.max(0, Number(netBillTotal) || 0);
   const grossSum = rows.reduce((s, r) => s + Math.max(0, Number(r.line_subtotal) || 0), 0);
   const totalPiecesAll = rows.reduce(
@@ -263,7 +274,7 @@ export function calculateProratedCosts(
     );
     const lineGross = Math.max(0, Number(row.line_subtotal) || 0);
 
-    if (!autoProrate && row.manual_unit_cost != null && Number.isFinite(row.manual_unit_cost)) {
+    if (mode === 'MANUAL' && row.manual_unit_cost != null && Number.isFinite(row.manual_unit_cost)) {
       const unit = Math.max(0, round2(row.manual_unit_cost));
       return {
         id: row.id,
@@ -271,6 +282,19 @@ export function calculateProratedCosts(
         weight_ratio: safeNetTotal > 0 ? (unit * totalPieces) / safeNetTotal : 0,
         net_line_total: round2(unit * totalPieces),
         net_unit_cost: unit,
+      };
+    }
+
+    if (mode === 'EQUAL') {
+      const weight = totalPiecesAll > 0 ? totalPieces / totalPiecesAll : 0;
+      const equalUnitCost = totalPiecesAll > 0 ? round2(safeNetTotal / totalPiecesAll) : 0;
+      const netLineTotal = round2(equalUnitCost * totalPieces);
+      return {
+        id: row.id,
+        total_pieces: totalPieces,
+        weight_ratio: weight,
+        net_line_total: netLineTotal,
+        net_unit_cost: equalUnitCost,
       };
     }
 
