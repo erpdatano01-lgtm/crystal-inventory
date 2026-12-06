@@ -104,6 +104,8 @@ export default function ProductsPage() {
   const [selectedCampaignTag, setSelectedCampaignTag] = useState<string>('');
   const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
   const [productTypeFilter, setProductTypeFilter] = useState<'ALL' | 'SALE' | 'FREEBIE'>('ALL');
+  const [printStatusFilter, setPrintStatusFilter] = useState<'ALL' | 'UNPRINTED' | 'PRINTED'>('ALL');
+  const [printedMap, setPrintedMap] = useState<Record<string, string>>({});
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
   // Read ?lot= and ?type= parameter from URL on load
@@ -184,15 +186,19 @@ export default function ProductsPage() {
     async function load() {
       setLoading(true);
       try {
-        const [p, l, cRes] = await Promise.all([
+        const [p, l, cRes, bpRes] = await Promise.all([
           fetchProducts(),
           fetchStockLots(),
           fetch('/api/campaigns').then((r) => r.json()).catch(() => ({ campaigns: [] })),
+          fetch('/api/products/barcode-printed').then((r) => r.json()).catch(() => ({ printed: {} })),
         ]);
         setProducts(p);
         setLots(l);
         if (Array.isArray(cRes?.campaigns)) {
           setCampaigns(cRes.campaigns);
+        }
+        if (bpRes?.printed && typeof bpRes.printed === 'object') {
+          setPrintedMap(bpRes.printed);
         }
       } finally {
         setLoading(false);
@@ -596,6 +602,48 @@ export default function ProductsPage() {
     return Array.from(locSet).sort();
   }, [stoneProducts]);
 
+  const isPrintableStone = (p: Product) => {
+    const sku = (p.sku || '').toUpperCase();
+    return (
+      !sku.startsWith('DRAFT-') &&
+      !sku.startsWith('GIFT') &&
+      !p.is_freebie &&
+      p.status !== 'PREP' &&
+      p.status !== 'SOLD'
+    );
+  };
+
+  const unprintedStones = useMemo(
+    () => stoneProducts.filter((p) => isPrintableStone(p) && !printedMap[p.id]),
+    [stoneProducts, printedMap]
+  );
+
+  const handleMarkBarcodePrinted = async (productIds: string[]) => {
+    if (!productIds || productIds.length === 0) return;
+    const now = new Date().toISOString();
+    setPrintedMap((prev) => {
+      const next = { ...prev };
+      productIds.forEach((id) => {
+        if (id) next[id] = now;
+      });
+      return next;
+    });
+    try {
+      const res = await fetch('/api/products/barcode-printed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productIds, printed: true }),
+      });
+      const data = await res.json();
+      if (data?.printed && typeof data.printed === 'object') {
+        setPrintedMap(data.printed);
+      }
+      showToast(`บันทึกสถานะปริ้นรหัสแล้ว (${productIds.length} รายการ)`);
+    } catch {
+      // optimistic state already updated
+    }
+  };
+
   // Filtered products list
   const filteredProducts = useMemo(() => {
     return stoneProducts.filter((p) => {
@@ -604,6 +652,12 @@ export default function ProductsPage() {
       }
       if (productTypeFilter === 'SALE' && p.sku?.toUpperCase().startsWith('GIFT')) {
         return false;
+      }
+
+      if (printStatusFilter === 'UNPRINTED') {
+        if (!isPrintableStone(p) || Boolean(printedMap[p.id])) return false;
+      } else if (printStatusFilter === 'PRINTED') {
+        if (!isPrintableStone(p) || !printedMap[p.id]) return false;
       }
 
       if (searchQuery.trim()) {
@@ -649,6 +703,8 @@ export default function ProductsPage() {
     selectedLocation,
     selectedCampaignTag,
     productTypeFilter,
+    printStatusFilter,
+    printedMap,
   ]);
 
   // Copy Video Link to Clipboard with Toast
@@ -754,6 +810,22 @@ export default function ProductsPage() {
               <span>ปริ้นบาร์โค้ด</span>
             </button>
 
+            {/* Batch Print Unprinted Stones Button */}
+            <button
+              type="button"
+              disabled={unprintedStones.length === 0}
+              onClick={() => openBarcodeModal(unprintedStones)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold text-xs border transition-colors tabular-nums ${
+                unprintedStones.length > 0
+                  ? 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100 cursor-pointer'
+                  : 'bg-zinc-50 text-zinc-400 border-zinc-200 cursor-not-allowed'
+              }`}
+              title="เปิดหน้าพิมพ์รวมเฉพาะหินที่ลงรหัสแล้วและยังไม่เคยปริ้น (ไม่รวม DRAFT และชิ้นที่ขายแล้ว)"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>ปริ้นที่ยังไม่ได้ปริ้น ({unprintedStones.length})</span>
+            </button>
+
             {/* Google Sheets Live Feed Button */}
             <button
               type="button"
@@ -815,7 +887,7 @@ export default function ProductsPage() {
                 onClick={() =>
                   setSelectedStatus((prev) => (prev === 'PREP' ? '' : 'PREP'))
                 }
-                className={`px-3 py-2 rounded-xl font-medium text-xs transition border ${
+                className={`px-3 py-2 rounded-xl font-medium text-xs transition border cursor-pointer tabular-nums ${
                   selectedStatus === 'PREP'
                     ? 'bg-amber-600 text-white border-amber-600'
                     : prepCount > 0
@@ -824,6 +896,21 @@ export default function ProductsPage() {
                 }`}
               >
                 รอลงข้อมูล ({prepCount})
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPrintStatusFilter((prev) => (prev === 'UNPRINTED' ? 'ALL' : 'UNPRINTED'))
+                }
+                className={`px-3 py-2 rounded-xl font-medium text-xs transition border cursor-pointer tabular-nums ${
+                  printStatusFilter === 'UNPRINTED'
+                    ? 'bg-purple-700 text-white border-purple-700'
+                    : unprintedStones.length > 0
+                    ? 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                    : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                }`}
+              >
+                รอปริ้นรหัส ({unprintedStones.length})
               </button>
               <Link
                 href="/stone-freebies"
@@ -920,7 +1007,17 @@ export default function ProductsPage() {
               ))}
             </select>
 
-            {(searchQuery || selectedStatus || selectedLotId || selectedLocation || selectedCampaignTag || productTypeFilter !== 'ALL') && (
+            <select
+              value={printStatusFilter}
+              onChange={(e) => setPrintStatusFilter(e.target.value as 'ALL' | 'UNPRINTED' | 'PRINTED')}
+              className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 text-slate-700"
+            >
+              <option value="ALL">สถานะปริ้นทั้งหมด</option>
+              <option value="UNPRINTED">ยังไม่ได้ปริ้นรหัส ({unprintedStones.length})</option>
+              <option value="PRINTED">ปริ้นรหัสแล้ว</option>
+            </select>
+
+            {(searchQuery || selectedStatus || selectedLotId || selectedLocation || selectedCampaignTag || productTypeFilter !== 'ALL' || printStatusFilter !== 'ALL') && (
               <button
                 onClick={() => {
                   setSearchQuery('');
@@ -929,8 +1026,9 @@ export default function ProductsPage() {
                   setSelectedLocation('');
                   setSelectedCampaignTag('');
                   setProductTypeFilter('ALL');
+                  setPrintStatusFilter('ALL');
                 }}
-                className="col-span-2 sm:col-span-1 px-3 py-2 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl transition flex items-center justify-center gap-1"
+                className="col-span-2 sm:col-span-1 px-3 py-2 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
                 ล้างตัวกรอง
@@ -1104,6 +1202,19 @@ export default function ProductsPage() {
                       >
                         {statusInfo.label.split(' (')[0]}
                       </span>
+                      {isPrintableStone(p) && (
+                        printedMap[p.id] ? (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50/95 text-emerald-800 border border-emerald-200 backdrop-blur">
+                            <Check className="w-2.5 h-2.5" />
+                            <span>ปริ้นรหัสแล้ว</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-white/90 text-slate-600 border border-slate-200 backdrop-blur">
+                            <Printer className="w-2.5 h-2.5 text-slate-400" />
+                            <span>รอปริ้นรหัส</span>
+                          </span>
+                        )
+                      )}
                       {p.campaign_tag && (() => {
                         const camp = campaigns.find((c) => c.id === p.campaign_tag);
                         const colorCfg = camp
@@ -1346,6 +1457,19 @@ export default function ProductsPage() {
                             <span className="font-mono font-bold text-purple-800 block">
                               {p.sku}
                             </span>
+                            {isPrintableStone(p) && (
+                              printedMap[p.id] ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 mt-0.5 mr-1">
+                                  <Check className="w-2.5 h-2.5" />
+                                  <span>ปริ้นรหัสแล้ว</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 mt-0.5 mr-1">
+                                  <Printer className="w-2.5 h-2.5 text-slate-400" />
+                                  <span>รอปริ้นรหัส</span>
+                                </span>
+                              )
+                            )}
                             {p.campaign_tag && (() => {
                               const camp = campaigns.find((c) => c.id === p.campaign_tag);
                               const colorCfg = camp
@@ -2504,6 +2628,7 @@ export default function ProductsPage() {
           onClose={() => setShowBarcodeModal(false)}
           products={products}
           initialSelectedProducts={barcodeTargetProducts}
+          onPrintSuccess={handleMarkBarcodePrinted}
         />
 
         {/* Damaged Stone / Convert to Freebie Modal */}

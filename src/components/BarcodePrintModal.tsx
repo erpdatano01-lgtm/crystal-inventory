@@ -71,6 +71,7 @@ interface BarcodePrintModalProps {
   onClose: () => void;
   products: Product[];
   initialSelectedProducts?: Product[];
+  onPrintSuccess?: (productIds: string[]) => void;
 }
 
 export default function BarcodePrintModal({
@@ -78,6 +79,7 @@ export default function BarcodePrintModal({
   onClose,
   products,
   initialSelectedProducts,
+  onPrintSuccess,
 }: BarcodePrintModalProps) {
   const [config, setConfig] = useState<BarcodeLabelConfig>(() => getSavedBarcodeConfig());
   const [copiesMap, setCopiesMap] = useState<Record<string, number>>({});
@@ -481,6 +483,7 @@ export default function BarcodePrintModal({
         },
       });
       setNiimbotConn(getNiimbotConnectionInfo());
+      onPrintSuccess?.(selectedItems.map((it) => it.product.id));
       setDirectPrintStatus(
         config.splitSheet
           ? `✅ ปริ้นออกเครื่อง NIIMBOT สำเร็จ ${totalLabels} ดวง (ใช้กระดาษ ${totalSheets} แผ่น)!`
@@ -888,6 +891,7 @@ export default function BarcodePrintModal({
       setTimeout(() => {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
+        onPrintSuccess?.(selectedItems.map((it) => it.product.id));
       }, 250);
     }
   };
