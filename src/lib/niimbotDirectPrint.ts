@@ -3,7 +3,7 @@
 // Protocol reverse-engineered directly from NIIMBOT macOS SDK (libjcPrinterSdk.dylib: JCBleControl, cPrinterV5, cPrinterV6, packageOneColorData).
 
 import { Product } from '@/types';
-import { BarcodeLabelConfig, buildPrintSheets, encodeCode128B } from './barcodeGenerator';
+import { BarcodeLabelConfig, buildPrintSheets, encodeCode128B, encodeQrCode } from './barcodeGenerator';
 
 // BLE Service UUIDs in exact priority order from JCBleControl (libjcPrinterSdk.dylib)
 const NIIMBOT_BLE_SERVICES = [
@@ -1224,18 +1224,42 @@ function drawNiimbotLabelRegion(
         textY += nameLineH;
     }
 
-    // 2. Crisp Code 128 Barcode Bars
-    const encoded = encodeCode128B(product.sku);
-    const barcodeW = Math.round(innerW * 0.96);
-    const moduleW = barcodeW / encoded.totalModules;
-    const barcodeStartX = Math.round((widthDots - barcodeW) / 2);
-
+    // 2. Crisp QR Code (default) or Code 128 Barcode Bars
     ctx.fillStyle = '#000000';
-    encoded.bars.forEach((bar) => {
-        const x1 = Math.round(barcodeStartX + bar.x * moduleW);
-        const x2 = Math.round(barcodeStartX + (bar.x + bar.width) * moduleW);
-        ctx.fillRect(x1, barcodeY, Math.max(1, x2 - x1), barcodeH);
-    });
+    if (config.codeFormat !== 'barcode') {
+        const encodedQr = encodeQrCode(product.sku);
+        const qrSide = Math.max(24, Math.min(barcodeH, Math.round(innerW * 0.96)));
+        const quiet = 1;
+        const totalCells = encodedQr.size + quiet * 2;
+        const cellPx = Math.max(1, Math.floor(qrSide / totalCells));
+        const actualSide = cellPx * totalCells;
+        const qrStartX = Math.round((widthDots - actualSide) / 2);
+        const qrStartY = Math.round(barcodeY + (barcodeH - actualSide) / 2);
+
+        for (let r = 0; r < encodedQr.size; r++) {
+            for (let c = 0; c < encodedQr.size; c++) {
+                if (encodedQr.modules[r][c]) {
+                    ctx.fillRect(
+                        qrStartX + (c + quiet) * cellPx,
+                        qrStartY + (r + quiet) * cellPx,
+                        cellPx,
+                        cellPx
+                    );
+                }
+            }
+        }
+    } else {
+        const encoded = encodeCode128B(product.sku);
+        const barcodeW = Math.round(innerW * 0.96);
+        const moduleW = barcodeW / encoded.totalModules;
+        const barcodeStartX = Math.round((widthDots - barcodeW) / 2);
+
+        encoded.bars.forEach((bar) => {
+            const x1 = Math.round(barcodeStartX + bar.x * moduleW);
+            const x2 = Math.round(barcodeStartX + (bar.x + bar.width) * moduleW);
+            ctx.fillRect(x1, barcodeY, Math.max(1, x2 - x1), barcodeH);
+        });
+    }
 
     // 3. SKU Line
     if (config.showSkuText) {

@@ -10,7 +10,9 @@ import {
   SplitSheetMode,
   buildPrintSheets,
   encodeCode128B,
+  encodeQrCode,
   generateBarcodeSvgString,
+  generateQrSvgString,
   getLabelSlotHeightCm,
   getSavedBarcodeConfig,
   saveBarcodeConfig,
@@ -632,7 +634,10 @@ export default function BarcodePrintModal({
     const offsetY = Number(config.offsetYMm) || 0;
 
     const buildCardHtml = (product: Product, extraClass = '') => {
-      const svgMarkup = generateBarcodeSvgString(product.sku);
+      const svgMarkup =
+        config.codeFormat !== 'barcode'
+          ? generateQrSvgString(product.sku)
+          : generateBarcodeSvgString(product.sku);
       const isFreebie = Boolean(product.sku?.startsWith('GIFT'));
       const weightText = product.weight_grams ? `${product.weight_grams}g` : '';
       const dimText = product.dimensions ? product.dimensions : '';
@@ -1021,18 +1026,42 @@ export default function BarcodePrintModal({
         textY += nameLineH;
       }
 
-      // 2. Barcode Bars (Crisp integer pixel coordinates)
-      const encoded = encodeCode128B(targetProduct.sku);
-      const barcodeW = Math.round(innerW * 0.96);
-      const moduleW = barcodeW / encoded.totalModules;
-      const barcodeStartX = Math.round((canvasW - barcodeW) / 2);
-
+      // 2. Crisp QR Code (default) or Code 128 Barcode Bars
       ctx.fillStyle = '#000000';
-      encoded.bars.forEach((bar) => {
-        const x1 = Math.round(barcodeStartX + bar.x * moduleW);
-        const x2 = Math.round(barcodeStartX + (bar.x + bar.width) * moduleW);
-        ctx.fillRect(x1, barcodeY, Math.max(1, x2 - x1), barcodeH);
-      });
+      if (config.codeFormat !== 'barcode') {
+        const encodedQr = encodeQrCode(targetProduct.sku);
+        const qrSide = Math.max(24, Math.min(barcodeH, Math.round(innerW * 0.96)));
+        const quiet = 1;
+        const totalCells = encodedQr.size + quiet * 2;
+        const cellPx = Math.max(1, Math.floor(qrSide / totalCells));
+        const actualSide = cellPx * totalCells;
+        const qrStartX = Math.round((canvasW - actualSide) / 2);
+        const qrStartY = Math.round(barcodeY + (barcodeH - actualSide) / 2);
+
+        for (let r = 0; r < encodedQr.size; r++) {
+          for (let c = 0; c < encodedQr.size; c++) {
+            if (encodedQr.modules[r][c]) {
+              ctx.fillRect(
+                qrStartX + (c + quiet) * cellPx,
+                qrStartY + (r + quiet) * cellPx,
+                cellPx,
+                cellPx
+              );
+            }
+          }
+        }
+      } else {
+        const encoded = encodeCode128B(targetProduct.sku);
+        const barcodeW = Math.round(innerW * 0.96);
+        const moduleW = barcodeW / encoded.totalModules;
+        const barcodeStartX = Math.round((canvasW - barcodeW) / 2);
+
+        encoded.bars.forEach((bar) => {
+          const x1 = Math.round(barcodeStartX + bar.x * moduleW);
+          const x2 = Math.round(barcodeStartX + (bar.x + bar.width) * moduleW);
+          ctx.fillRect(x1, barcodeY, Math.max(1, x2 - x1), barcodeH);
+        });
+      }
 
       // 3. SKU Line (Directly below barcode bars)
       if (config.showSkuText) {
@@ -1191,7 +1220,9 @@ export default function BarcodePrintModal({
       );
     }
 
-    const slotBarcode = encodeCode128B(slotProduct.sku);
+    const isQrMode = config.codeFormat !== 'barcode';
+    const slotBarcode = isQrMode ? null : encodeCode128B(slotProduct.sku);
+    const slotQr = isQrMode ? encodeQrCode(slotProduct.sku) : null;
     const isSlotFreebie = Boolean(slotProduct.sku?.startsWith('GIFT'));
     const slotWeight = slotProduct.weight_grams ? `${slotProduct.weight_grams}g` : '';
     const slotDim = slotProduct.dimensions || '';
@@ -1239,28 +1270,52 @@ export default function BarcodePrintModal({
           </div>
         )}
 
-        {/* Crisp SVG Code 128 Barcode */}
+        {/* Crisp SVG QR Code (default) or Code 128 Barcode */}
         <div
           style={{ height: `${metrics.barcodeHeightCm}cm` }}
-          className="w-[96%] shrink-0 my-[0.02cm]"
+          className="w-[96%] shrink-0 my-[0.02cm] flex items-center justify-center"
         >
-          <svg
-            viewBox={`0 0 ${slotBarcode.totalModules} 100`}
-            preserveAspectRatio="none"
-            className="w-full h-full block"
-            style={{ shapeRendering: 'crispEdges' }}
-          >
-            {slotBarcode.bars.map((bar, idx) => (
-              <rect
-                key={idx}
-                x={bar.x}
-                y={0}
-                width={bar.width}
-                height={100}
-                fill="#000000"
-              />
-            ))}
-          </svg>
+          {isQrMode && slotQr ? (
+            <svg
+              viewBox={`0 0 ${slotQr.size + 2} ${slotQr.size + 2}`}
+              preserveAspectRatio="xMidYMid meet"
+              className="h-full aspect-square block"
+              style={{ shapeRendering: 'crispEdges' }}
+            >
+              {slotQr.modules.map((row, rIdx) =>
+                row.map((on, cIdx) =>
+                  on ? (
+                    <rect
+                      key={`${rIdx}-${cIdx}`}
+                      x={cIdx + 1}
+                      y={rIdx + 1}
+                      width={1}
+                      height={1}
+                      fill="#000000"
+                    />
+                  ) : null
+                )
+              )}
+            </svg>
+          ) : slotBarcode ? (
+            <svg
+              viewBox={`0 0 ${slotBarcode.totalModules} 100`}
+              preserveAspectRatio="none"
+              className="w-full h-full block"
+              style={{ shapeRendering: 'crispEdges' }}
+            >
+              {slotBarcode.bars.map((bar, idx) => (
+                <rect
+                  key={idx}
+                  x={bar.x}
+                  y={0}
+                  width={bar.width}
+                  height={100}
+                  fill="#000000"
+                />
+              ))}
+            </svg>
+          ) : null}
         </div>
 
         {config.showSkuText && (
@@ -2128,6 +2183,35 @@ export default function BarcodePrintModal({
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* Code Format: QR Code vs Code 128 Barcode */}
+                <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                  <span className="text-xs font-bold text-slate-700">รูปแบบรหัสสแกน:</span>
+                  <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl p-0.5 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateConfig({ codeFormat: 'qr' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                        config.codeFormat !== 'barcode'
+                          ? 'bg-purple-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      QR Code (แนะนำ)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateConfig({ codeFormat: 'barcode' })}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                        config.codeFormat === 'barcode'
+                          ? 'bg-purple-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      บาร์โค้ดแท่ง
+                    </button>
                   </div>
                 </div>
 

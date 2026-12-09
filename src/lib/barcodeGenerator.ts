@@ -1,3 +1,5 @@
+import QRCode from 'qrcode';
+
 // Standard Code 128 patterns (widths of alternating bars and spaces: B S B S B S, sum = 11; stop = 13)
 const CODE128_PATTERNS = [
   '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
@@ -82,11 +84,56 @@ export function generateBarcodeSvgString(text: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalModules} 100" preserveAspectRatio="none" style="width:100%;height:100%;display:block;shape-rendering:crispEdges;">${rects}</svg>`;
 }
 
+export interface EncodedQrCode {
+  size: number;
+  modules: boolean[][];
+  cleanText: string;
+}
+
+/**
+ * Encode text into a synchronous QR Code module matrix (with Error Correction M).
+ */
+export function encodeQrCode(rawText: string): EncodedQrCode {
+  const cleanText = (rawText || '').trim() || 'CRY-001';
+  const qr = QRCode.create(cleanText, { errorCorrectionLevel: 'M' });
+  const size = qr.modules.size;
+  const data = qr.modules.data;
+  const modules: boolean[][] = [];
+  for (let r = 0; r < size; r++) {
+    const row: boolean[] = [];
+    for (let c = 0; c < size; c++) {
+      row.push(Boolean(data[r * size + c]));
+    }
+    modules.push(row);
+  }
+  return { size, modules, cleanText };
+}
+
+/**
+ * Generate a self-contained square QR Code SVG string for HTML print windows.
+ */
+export function generateQrSvgString(text: string): string {
+  const { size, modules } = encodeQrCode(text);
+  const quiet = 1;
+  const viewSize = size + quiet * 2;
+  const rects: string[] = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (modules[r][c]) {
+        rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1" fill="#000000" />`);
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block;shape-rendering:crispEdges;">${rects.join('')}</svg>`;
+}
+
+export type CodeFormatType = 'qr' | 'barcode';
 export type PrinterModelProfile = 'niimbot_b21_pro' | 'easyprint_es9920ew' | 'a4_sheet';
 export type NiimbotPaperType = 1 | 2 | 3; // 1 = Gap, 2 = Black Mark, 3 = Continuous
 export type StickerBackgroundType = 'white' | 'transparent';
 
 export interface BarcodeLabelConfig {
+  codeFormat?: CodeFormatType;
   printerProfile: PrinterModelProfile;
   paperType: NiimbotPaperType;
   paperBackground: StickerBackgroundType;
@@ -115,6 +162,7 @@ export interface BarcodeLabelConfig {
 export type SplitSheetMode = 'both' | 'top' | 'bottom';
 
 export const DEFAULT_BARCODE_CONFIG: BarcodeLabelConfig = {
+  codeFormat: 'qr',
   printerProfile: 'niimbot_b21_pro',
   paperType: 1,
   paperBackground: 'white',
