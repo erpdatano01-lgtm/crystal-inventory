@@ -28,6 +28,7 @@ import {
 import {
   DEFAULT_PACKING_ROOM,
   StreamLinkStatus,
+  WebRtcQualityStats,
   startLiveVideoReceiver,
   startLiveVideoSender,
 } from '@/lib/measureWebRtc';
@@ -172,6 +173,7 @@ export default function PackingPage() {
   const [senderStatus, setSenderStatus] = useState<StreamLinkStatus>('idle');
   const [senderMsg, setSenderMsg] = useState<string>('');
   const [isRemoteCameraActive, setIsRemoteCameraActive] = useState(false);
+  const [receiverStats, setReceiverStats] = useState<WebRtcQualityStats | null>(null);
 
   // Recorder & Upload State
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'recorded'>('idle');
@@ -619,6 +621,7 @@ export default function PackingPage() {
     setSenderStatus('idle');
     setSenderMsg('');
     setIsRemoteCameraActive(false);
+    setReceiverStats(null);
   }, []);
 
   const stopCamera = useCallback(() => {
@@ -769,6 +772,9 @@ export default function PackingPage() {
           setIsCameraActive(true);
           setIsRemoteCameraActive(true);
           showToast('รับภาพสดจากกล้องมือถือแล้ว พร้อมสแกนบาร์โค้ด AR และบันทึกคลิป');
+        },
+        onStats: (stats) => {
+          setReceiverStats(stats);
         },
       });
     },
@@ -2739,8 +2745,13 @@ ${trackStr}
                               {liveFps} FPS
                             </span>
                             {videoResolution && (
-                              <span className="hidden sm:inline text-[10px] font-mono text-zinc-400">
+                              <span className="text-[10px] font-mono text-zinc-300">
                                 {videoResolution}
+                              </span>
+                            )}
+                            {receiverStats && receiverStats.bitrateKbps > 0 && (
+                              <span className="text-[10px] font-mono text-sky-300">
+                                {(receiverStats.bitrateKbps / 1000).toFixed(1)} Mbps
                               </span>
                             )}
                           </div>

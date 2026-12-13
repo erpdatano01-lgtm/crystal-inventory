@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_PACKING_ROOM,
   StreamLinkStatus,
+  WebRtcQualityStats,
   startLiveVideoSender,
 } from '@/lib/measureWebRtc';
 
@@ -80,6 +81,7 @@ function RemoteCameraContent() {
   const [sensorFps, setSensorFps] = useState<number | null>(null);
   const [maxSensorFps, setMaxSensorFps] = useState<number | null>(null);
   const [videoRes, setVideoRes] = useState<string>('');
+  const [webrtcStats, setWebrtcStats] = useState<WebRtcQualityStats | null>(null);
 
   // Lens & Hardware Zoom State
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -426,6 +428,17 @@ function RemoteCameraContent() {
               }
             }
 
+            // Force continuous autofocus on close-up crystals & barcodes if supported
+            if ('focusMode' in caps) {
+              try {
+                await vTrack.applyConstraints({
+                  advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+                });
+              } catch {
+                // ignore if unsupported on this lens
+              }
+            }
+
             if (caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
               setZoomRange({
                 min: caps.zoom.min ?? 1,
@@ -451,6 +464,7 @@ function RemoteCameraContent() {
         void refreshLenses();
 
         const outgoing = buildOutgoingStream(stream, rot, mir);
+        setWebrtcStats(null);
         stopSenderRef.current = startLiveVideoSender(
           outgoing,
           roomId,
@@ -459,7 +473,10 @@ function RemoteCameraContent() {
             if (msg) setStatusMsg(msg);
             if (st === 'error' && msg) setErrorMsg(msg);
           },
-          { includeAudio: useMic }
+          {
+            includeAudio: useMic,
+            onStats: (stats) => setWebrtcStats(stats),
+          }
         );
       } catch (err: any) {
         setStatus('error');
@@ -528,6 +545,28 @@ function RemoteCameraContent() {
     };
   }, [facingMode, micEnabled, mirrorX, orientationMode, selectedDeviceId, startStreaming]);
 
+  // Recover stream if iOS Safari backgrounded/throttled the track when switching apps
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible' || statusRef.current === 'idle') return;
+      const track = streamRef.current?.getVideoTracks()?.[0];
+      const settings = track?.getSettings?.();
+      if (!track || track.readyState === 'ended' || (settings?.width && settings.width < 960)) {
+        void startStreaming(
+          facingMode,
+          micEnabled,
+          orientationMode,
+          rotationDeg,
+          mirrorX,
+          selectedDeviceId
+        );
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [facingMode, micEnabled, mirrorX, orientationMode, rotationDeg, selectedDeviceId, startStreaming]);
+
   // Auto-start when navigated from /packing ("ส่งวีดีโอสดขึ้น Mac")
   useEffect(() => {
     if (shouldAutostart && !autostartDoneRef.current) {
@@ -587,8 +626,11 @@ function RemoteCameraContent() {
               </p>
               <p className="text-[11px] font-mono text-zinc-400 tabular-nums">
                 {videoRes || '1920×1080'} · {liveFps > 0 ? `${liveFps} FPS` : '-- FPS'}
+                {webrtcStats && webrtcStats.bitrateKbps > 0
+                  ? ` · ${(webrtcStats.bitrateKbps / 1000).toFixed(1)} Mbps`
+                  : ''}
                 {sensorFps
-                  ? ` (กล้อง ${sensorFps}Hz${maxSensorFps && maxSensorFps <= 30 ? ' · Safari จำกัด 30Hz' : ''})`
+                  ? ` (${sensorFps}Hz${maxSensorFps && maxSensorFps <= 30 ? ' Safari' : ''})`
                   : ''}
               </p>
             </div>

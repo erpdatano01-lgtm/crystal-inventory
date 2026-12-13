@@ -18,6 +18,15 @@ export const MEASURE_RTC_CONFIG: RTCConfiguration = {
 
 export type StreamLinkStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'error';
 
+export interface WebRtcQualityStats {
+  bitrateKbps: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec?: string;
+  limitation?: string;
+}
+
 export interface SignalRoomPayload {
   roomId: string;
   offer: { type: RTCSdpType; sdp: string; sentAt?: number } | null;
@@ -116,10 +125,11 @@ export function startLiveVideoSender(
   stream: MediaStream,
   roomId: string,
   onStatus: (status: StreamLinkStatus, message?: string) => void,
-  options?: { includeAudio?: boolean }
+  options?: { includeAudio?: boolean; onStats?: (stats: WebRtcQualityStats) => void }
 ): () => void {
   let stopped = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let statsTimer: ReturnType<typeof setInterval> | null = null;
   let pc: RTCPeerConnection | null = null;
   const appliedHostCandidates = new Set<string>();
   let remoteAnswerApplied = false;
@@ -129,6 +139,10 @@ export function startLiveVideoSender(
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+    if (statsTimer) {
+      clearInterval(statsTimer);
+      statsTimer = null;
     }
     if (pc) {
       try {
@@ -169,6 +183,7 @@ export function startLiveVideoSender(
 
       const boostVideoQuality = async () => {
         for (const sender of videoSenders) {
+          // 1. Apply maxBitrate & scaleResolutionDownBy=1 first (Safari throws if combined with unsupported fields)
           try {
             const params = sender.getParameters();
             if (!params.encodings || params.encodings.length === 0) {
@@ -176,14 +191,54 @@ export function startLiveVideoSender(
             }
             params.encodings[0].maxBitrate = 8_000_000;
             params.encodings[0].scaleResolutionDownBy = 1;
-            params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);
           } catch {
-            // Some browsers ignore certain encoding fields
+            // ignore
+          }
+          // 2. Apply degradationPreference separately so Safari never aborts maxBitrate!
+          try {
+            const params2 = sender.getParameters();
+            params2.degradationPreference = 'maintain-resolution';
+            await sender.setParameters(params2);
+          } catch {
+            // Safari/older browsers may not support degradationPreference
           }
         }
       };
       void boostVideoQuality();
+
+      // Periodic stats polling so UI shows real Mbps, resolution, and any bandwidth/CPU limitation
+      if (options?.onStats) {
+        let prevBytes = 0;
+        let prevTs = 0;
+        statsTimer = setInterval(async () => {
+          if (stopped || !pc || pc.connectionState !== 'connected') return;
+          try {
+            const report = await pc.getStats();
+            report.forEach((stat) => {
+              if (stat.type === 'outbound-rtp' && stat.kind === 'video') {
+                const bytes = Number(stat.bytesSent) || 0;
+                const ts = Number(stat.timestamp) || Date.now();
+                let kbps = 0;
+                if (prevTs > 0 && ts > prevTs && bytes >= prevBytes) {
+                  kbps = Math.round(((bytes - prevBytes) * 8) / (ts - prevTs));
+                }
+                prevBytes = bytes;
+                prevTs = ts;
+                options.onStats?.({
+                  bitrateKbps: kbps,
+                  width: Number(stat.frameWidth) || 0,
+                  height: Number(stat.frameHeight) || 0,
+                  fps: Math.round(Number(stat.framesPerSecond) || 0),
+                  limitation: stat.qualityLimitationReason || undefined,
+                });
+              }
+            });
+          } catch {
+            // ignore
+          }
+        }, 2000);
+      }
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate && !stopped) {
@@ -281,15 +336,21 @@ export function startLiveVideoReceiver(
   callbacks: {
     onStatus: (status: StreamLinkStatus, message?: string) => void;
     onStream: (stream: MediaStream) => void;
+    onStats?: (stats: WebRtcQualityStats) => void;
   }
 ): () => void {
   let stopped = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let statsTimer: ReturnType<typeof setInterval> | null = null;
   let pc: RTCPeerConnection | null = null;
   let handledOfferKey: string | null = null;
   const appliedCamCandidates = new Set<string>();
 
   const closePc = () => {
+    if (statsTimer) {
+      clearInterval(statsTimer);
+      statsTimer = null;
+    }
     if (pc) {
       try {
         pc.close();
@@ -341,6 +402,36 @@ export function startLiveVideoReceiver(
       const st = pc.connectionState;
       if (st === 'connected') {
         callbacks.onStatus('connected', 'รับภาพสดจากกล้องมือถือแล้ว');
+        if (callbacks.onStats && !statsTimer) {
+          let prevBytes = 0;
+          let prevTs = 0;
+          statsTimer = setInterval(async () => {
+            if (stopped || !pc || pc.connectionState !== 'connected') return;
+            try {
+              const report = await pc.getStats();
+              report.forEach((stat) => {
+                if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+                  const bytes = Number(stat.bytesReceived) || 0;
+                  const ts = Number(stat.timestamp) || Date.now();
+                  let kbps = 0;
+                  if (prevTs > 0 && ts > prevTs && bytes >= prevBytes) {
+                    kbps = Math.round(((bytes - prevBytes) * 8) / (ts - prevTs));
+                  }
+                  prevBytes = bytes;
+                  prevTs = ts;
+                  callbacks.onStats?.({
+                    bitrateKbps: kbps,
+                    width: Number(stat.frameWidth) || 0,
+                    height: Number(stat.frameHeight) || 0,
+                    fps: Math.round(Number(stat.framesPerSecond) || 0),
+                  });
+                }
+              });
+            } catch {
+              // ignore
+            }
+          }, 2000);
+        }
       } else if (st === 'failed' || st === 'disconnected') {
         callbacks.onStatus('waiting', 'สัญญาณมือถือหลุด กำลังรอเชื่อมต่อใหม่...');
       }
