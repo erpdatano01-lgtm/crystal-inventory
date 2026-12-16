@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
@@ -68,6 +68,7 @@ import BulkPieceRows, {
 import ImageUploader from '@/components/ImageUploader';
 import VideoUploader from '@/components/VideoUploader';
 import StoneTypeCombobox from '@/components/StoneTypeCombobox';
+import StoneShapeIcon from '@/components/StoneShapeIcon';
 import {
   StoneShapeItem,
   StoneTypeItem,
@@ -101,6 +102,26 @@ export default function ProductsPage() {
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [selectedLotId, setSelectedLotId] = useState<string>('');
   const [selectedLocation, setSelectedLocation] = useState<string>('');
+  const [showLocationMenu, setShowLocationMenu] = useState(false);
+  const locationMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showLocationMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (locationMenuRef.current && !locationMenuRef.current.contains(e.target as Node)) {
+        setShowLocationMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowLocationMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showLocationMenu]);
   const [selectedCampaignTag, setSelectedCampaignTag] = useState<string>('');
   const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
   const [productTypeFilter, setProductTypeFilter] = useState<'ALL' | 'SALE' | 'FREEBIE'>('ALL');
@@ -982,18 +1003,76 @@ export default function ProductsPage() {
               ))}
             </select>
 
-            <select
-              value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 text-slate-700"
-            >
-              <option value="">ที่เก็บ/ทรงหินทั้งหมด (All Shapes)</option>
-              {availableLocations.map((loc) => (
-                <option key={loc} value={loc}>
-                  📍 {loc}
-                </option>
-              ))}
-            </select>
+            <div ref={locationMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowLocationMenu((prev) => !prev)}
+                aria-expanded={showLocationMenu}
+                aria-haspopup="listbox"
+                className="w-full px-3 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-purple-500 text-slate-700 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <StoneShapeIcon shape={selectedLocation} className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {selectedLocation || 'ที่เก็บ/ทรงหินทั้งหมด (All Shapes)'}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                    showLocationMenu ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {showLocationMenu && (
+                <div
+                  role="listbox"
+                  className="absolute left-0 right-0 mt-1.5 z-30 bg-white border border-slate-200 rounded-xl shadow-lg py-1 max-h-64 overflow-y-auto"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selectedLocation === ''}
+                    onClick={() => {
+                      setSelectedLocation('');
+                      setShowLocationMenu(false);
+                    }}
+                    className={`w-full px-3 py-2 text-left text-xs flex items-center gap-2 cursor-pointer transition-colors ${
+                      selectedLocation === ''
+                        ? 'bg-purple-50 text-purple-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <StoneShapeIcon shape="" className="w-4 h-4 shrink-0" />
+                    <span className="truncate">ที่เก็บ/ทรงหินทั้งหมด (All Shapes)</span>
+                  </button>
+
+                  {availableLocations.map((loc) => {
+                    const active = selectedLocation === loc;
+                    return (
+                      <button
+                        key={loc}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          setSelectedLocation(loc);
+                          setShowLocationMenu(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-purple-50 text-purple-900 font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <StoneShapeIcon shape={loc} className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{loc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <select
               value={selectedCampaignTag}
