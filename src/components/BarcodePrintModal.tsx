@@ -914,7 +914,7 @@ export default function BarcodePrintModal({
       }
       .qr-left-box {
         height: 92%;
-        max-width: 46%;
+        max-width: 42%;
         aspect-ratio: 1 / 1;
         flex-shrink: 0;
         display: flex;
@@ -935,8 +935,16 @@ export default function BarcodePrintModal({
         border-top: 0.4pt solid #cbd5e1;
         margin: 0.02cm 0;
       }
+      .label-card--qr .store-line,
+      .label-card--qr .name-line,
+      .label-card--qr .sku-line,
       .label-card--qr .meta-text {
         width: 100%;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        word-break: break-word;
+        line-height: 1.12;
       }
     `;
 
@@ -1093,7 +1101,7 @@ export default function BarcodePrintModal({
       if (config.codeFormat !== 'barcode') {
         const encodedQr = encodeQrCode(targetProduct.sku);
         const colGapPx = Math.max(10, Math.round((isTiny ? 0.08 : 0.14) * pxPerCm));
-        const maxQrSide = Math.max(24, Math.min(innerH, Math.round(innerW * 0.46)));
+        const maxQrSide = Math.max(24, Math.min(innerH, Math.round(innerW * 0.42)));
         const quiet = 1;
         const totalCells = encodedQr.size + quiet * 2;
         const cellPx = Math.max(1, Math.floor(maxQrSide / totalCells));
@@ -1119,47 +1127,59 @@ export default function BarcodePrintModal({
         const rightW = Math.max(20, canvasW - padPx - rightX);
         const lineGap = Math.max(2, Math.round((isTiny ? 0.02 : 0.04) * pxPerCm));
 
-        const items: Array<{ text: string; font: string; height: number; dividerBefore?: boolean }> = [];
+        const wrapCanvasLines = (text: string, font: string, maxW: number): string[] => {
+          ctx.font = font;
+          const words = text.split(/\s+/).filter(Boolean);
+          const lines: string[] = [];
+          let current = '';
+          for (const w of words) {
+            const candidate = current ? `${current} ${w}` : w;
+            if (ctx.measureText(candidate).width <= maxW || !current) {
+              current = candidate;
+            } else {
+              lines.push(current);
+              current = w;
+            }
+          }
+          if (current) lines.push(current);
+          return lines.length > 0 ? lines : [text];
+        };
+
+        const items: Array<{ lines: string[]; font: string; lineH: number; dividerBefore?: boolean }> = [];
         if (config.showStoreName) {
-          items.push({
-            text: 'VIVIDA CRYSTAL',
-            font: `800 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
-            height: storeLineH,
-          });
+          const f = `800 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          items.push({ lines: ['VIVIDA CRYSTAL'], font: f, lineH: storeLineH });
         }
         if (config.showStoneName && displayName) {
-          items.push({
-            text: displayName,
-            font: `700 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
-            height: nameLineH,
-          });
+          const f = `700 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          items.push({ lines: wrapCanvasLines(displayName, f, rightW), font: f, lineH: nameLineH });
         }
         if (config.showSkuText) {
-          items.push({
-            text: targetProduct.sku,
-            font: `900 ${skuFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
-            height: skuLineH,
-          });
+          const f = `900 ${skuFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          items.push({ lines: [targetProduct.sku], font: f, lineH: skuLineH });
         }
         if (config.showWeightAndDim && specsLine) {
+          const f = `600 ${metaFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
           items.push({
-            text: specsLine,
-            font: `600 ${metaFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
-            height: Math.round(metaFontPx * 1.15),
+            lines: wrapCanvasLines(specsLine, f, rightW),
+            font: f,
+            lineH: Math.round(metaFontPx * 1.15),
             dividerBefore: items.length > 0,
           });
         }
         if (config.showPrice && priceText) {
+          const f = `900 ${priceFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
           items.push({
-            text: priceText,
-            font: `900 ${priceFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
-            height: Math.round(priceFontPx * 1.15),
+            lines: [priceText],
+            font: f,
+            lineH: Math.round(priceFontPx * 1.15),
             dividerBefore: !(config.showWeightAndDim && specsLine) && items.length > 0,
           });
         }
 
         const totalBlockH = items.reduce(
-          (sum, it, idx) => sum + it.height + (idx > 0 ? lineGap : 0) + (it.dividerBefore ? dividerGap * 2 : 0),
+          (sum, it, idx) =>
+            sum + it.lines.length * it.lineH + (idx > 0 ? lineGap : 0) + (it.dividerBefore ? dividerGap * 2 : 0),
           0
         );
         let curRightY = Math.round(topPadPx + Math.max(0, (innerH - totalBlockH) / 2));
@@ -1178,8 +1198,10 @@ export default function BarcodePrintModal({
             curRightY += dividerGap;
           }
           ctx.font = it.font;
-          ctx.fillText(it.text, rightX, curRightY, rightW);
-          curRightY += it.height;
+          it.lines.forEach((ln) => {
+            ctx.fillText(ln, rightX, curRightY, rightW);
+            curRightY += it.lineH;
+          });
         });
         return;
       }
@@ -1430,7 +1452,7 @@ export default function BarcodePrintModal({
           )}
 
           {/* Left: Square QR Code */}
-          <div className="h-[92%] max-w-[46%] aspect-square shrink-0 flex items-center justify-center">
+          <div className="h-[92%] max-w-[42%] aspect-square shrink-0 flex items-center justify-center">
             <svg
               viewBox={`0 0 ${slotQr.size + 2} ${slotQr.size + 2}`}
               preserveAspectRatio="xMidYMid meet"
@@ -1459,7 +1481,7 @@ export default function BarcodePrintModal({
             {config.showStoreName && (
               <div
                 style={{ fontSize: `${metrics.storeFontPt}pt` }}
-                className="font-extrabold tracking-wider uppercase leading-none truncate w-full text-black"
+                className="font-extrabold tracking-wider uppercase leading-[1.15] whitespace-normal break-words w-full text-black"
               >
                 VIVIDA CRYSTAL
               </div>
@@ -1468,7 +1490,7 @@ export default function BarcodePrintModal({
             {config.showStoneName && (
               <div
                 style={{ fontSize: `${metrics.nameFontPt}pt` }}
-                className="font-bold leading-tight truncate w-full text-slate-900"
+                className="font-bold leading-[1.15] whitespace-normal break-words w-full text-slate-900"
               >
                 {slotDisplayName}
               </div>
@@ -1477,7 +1499,7 @@ export default function BarcodePrintModal({
             {config.showSkuText && (
               <div
                 style={{ fontSize: `${metrics.skuFontPt}pt` }}
-                className="font-mono font-black tracking-wide leading-none truncate w-full text-black"
+                className="font-mono font-black tracking-wide leading-[1.15] whitespace-normal break-all w-full text-black"
               >
                 {slotProduct.sku}
               </div>
@@ -1490,7 +1512,7 @@ export default function BarcodePrintModal({
             {config.showWeightAndDim && slotSpecs && (
               <div
                 style={{ fontSize: `${metrics.metaFontPt}pt` }}
-                className="font-semibold text-slate-800 truncate w-full leading-none"
+                className="font-semibold text-slate-800 whitespace-normal break-words w-full leading-[1.15]"
               >
                 {slotSpecs}
               </div>
@@ -1499,7 +1521,7 @@ export default function BarcodePrintModal({
             {config.showPrice && slotPrice && (
               <div
                 style={{ fontSize: `${metrics.priceFontPt}pt` }}
-                className="font-black text-black leading-none"
+                className="font-black text-black leading-[1.15]"
               >
                 {slotPrice}
               </div>
