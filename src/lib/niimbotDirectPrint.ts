@@ -1204,10 +1204,107 @@ function drawNiimbotLabelRegion(
     }
 
     ctx.fillStyle = '#000000';
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
 
     const innerW = widthDots - sidePadDots * 2;
+    const innerH = printableBottomDots - topPadDots;
+
+    // QR-Left + Info-Right Layout
+    if (config.codeFormat !== 'barcode') {
+        const encodedQr = encodeQrCode(product.sku);
+        const colGapDots = Math.max(6, Math.round((isTiny ? 0.08 : 0.14) * dotsPerCm));
+        const maxQrSide = Math.max(24, Math.min(innerH, Math.round(innerW * 0.46)));
+        const quiet = 1;
+        const totalCells = encodedQr.size + quiet * 2;
+        const cellPx = Math.max(1, Math.floor(maxQrSide / totalCells));
+        const actualSide = cellPx * totalCells;
+        const qrStartX = sidePadDots;
+        const qrStartY = Math.round(topPadDots + (innerH - actualSide) / 2);
+
+        for (let r = 0; r < encodedQr.size; r++) {
+            for (let c = 0; c < encodedQr.size; c++) {
+                if (encodedQr.modules[r][c]) {
+                    ctx.fillRect(
+                        qrStartX + (c + quiet) * cellPx,
+                        qrStartY + (r + quiet) * cellPx,
+                        cellPx,
+                        cellPx
+                    );
+                }
+            }
+        }
+
+        const rightX = qrStartX + actualSide + colGapDots;
+        const rightW = Math.max(20, widthDots - sidePadDots - rightX);
+        const displayName = product.stone_type || product.name;
+        const lineGap = Math.max(2, Math.round((isTiny ? 0.02 : 0.04) * dotsPerCm));
+
+        const items: Array<{ text: string; font: string; height: number; dividerBefore?: boolean }> = [];
+        if (config.showStoreName) {
+            items.push({
+                text: 'VIVIDA CRYSTAL',
+                font: `900 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
+                height: storeLineH,
+            });
+        }
+        if (config.showStoneName && displayName) {
+            items.push({
+                text: displayName,
+                font: `800 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
+                height: nameLineH,
+            });
+        }
+        if (config.showSkuText) {
+            items.push({
+                text: product.sku,
+                font: `900 ${skuFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+                height: skuLineH,
+            });
+        }
+        if (config.showWeightAndDim && specsLine) {
+            items.push({
+                text: specsLine,
+                font: `700 ${metaFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
+                height: Math.round(metaFontPx * 1.15),
+                dividerBefore: items.length > 0,
+            });
+        }
+        if (config.showPrice && priceText) {
+            items.push({
+                text: priceText,
+                font: `900 ${priceFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
+                height: Math.round(priceFontPx * 1.15),
+                dividerBefore: !(config.showWeightAndDim && specsLine) && items.length > 0,
+            });
+        }
+
+        const totalBlockH = items.reduce(
+            (sum, it, idx) => sum + it.height + (idx > 0 ? lineGap : 0) + (it.dividerBefore ? dividerGap * 2 : 0),
+            0
+        );
+        let curRightY = Math.round(topPadDots + Math.max(0, (innerH - totalBlockH) / 2));
+
+        ctx.textAlign = 'left';
+        items.forEach((it, idx) => {
+            if (idx > 0) curRightY += lineGap;
+            if (it.dividerBefore) {
+                curRightY += dividerGap;
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(rightX, curRightY);
+                ctx.lineTo(rightX + rightW, curRightY);
+                ctx.stroke();
+                curRightY += dividerGap;
+            }
+            ctx.font = it.font;
+            ctx.fillText(it.text, rightX, curRightY, rightW);
+            curRightY += it.height;
+        });
+        return;
+    }
+
+    ctx.textAlign = 'center';
     let textY = topPadDots;
 
     // Optional: Store Name (only if explicitly checked by user, placed above stone name)

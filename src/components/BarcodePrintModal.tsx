@@ -651,6 +651,50 @@ export default function BarcodePrintModal({
         ? product.name || product.stone_type
         : product.stone_type || product.name;
 
+      if (config.codeFormat !== 'barcode') {
+        const hasSpecsOrPrice =
+          (config.showWeightAndDim && specsLine) || (config.showPrice && priceText);
+        return `
+          <div class="label-card label-card--qr ${extraClass}">
+            <div class="qr-left-box">
+              ${svgMarkup}
+            </div>
+            <div class="qr-right-info">
+              ${
+                config.showStoreName
+                  ? `<div class="store-line">VIVIDA CRYSTAL</div>`
+                  : ''
+              }
+              ${
+                config.showStoneName
+                  ? `<div class="name-line">${displayName}</div>`
+                  : ''
+              }
+              ${
+                config.showSkuText
+                  ? `<div class="sku-line">${product.sku}</div>`
+                  : ''
+              }
+              ${
+                hasSpecsOrPrice
+                  ? `<div class="qr-right-divider"></div>`
+                  : ''
+              }
+              ${
+                config.showWeightAndDim && specsLine
+                  ? `<div class="meta-text">${specsLine}</div>`
+                  : ''
+              }
+              ${
+                config.showPrice && priceText
+                  ? `<div class="price-text">${priceText}</div>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      }
+
       return `
           <div class="label-card ${extraClass}">
             ${
@@ -861,6 +905,39 @@ export default function BarcodePrintModal({
         color: #000000;
         white-space: nowrap;
       }
+      .label-card--qr {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        text-align: left;
+        gap: ${Math.max(0.08, Math.round(metrics.paddingCm * 1.1 * 100) / 100)}cm;
+      }
+      .qr-left-box {
+        height: 92%;
+        max-width: 46%;
+        aspect-ratio: 1 / 1;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .qr-right-info {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: flex-start;
+        gap: 0.03cm;
+      }
+      .qr-right-divider {
+        width: 100%;
+        border-top: 0.4pt solid #cbd5e1;
+        margin: 0.02cm 0;
+      }
+      .label-card--qr .meta-text {
+        width: 100%;
+      }
     `;
 
     const fullHtml = `<!DOCTYPE html>
@@ -1010,6 +1087,103 @@ export default function BarcodePrintModal({
       }
 
       const innerW = canvasW - padPx * 2;
+      const innerH = printableBottomPx - topPadPx;
+
+      // QR-Left + Info-Right Layout
+      if (config.codeFormat !== 'barcode') {
+        const encodedQr = encodeQrCode(targetProduct.sku);
+        const colGapPx = Math.max(10, Math.round((isTiny ? 0.08 : 0.14) * pxPerCm));
+        const maxQrSide = Math.max(24, Math.min(innerH, Math.round(innerW * 0.46)));
+        const quiet = 1;
+        const totalCells = encodedQr.size + quiet * 2;
+        const cellPx = Math.max(1, Math.floor(maxQrSide / totalCells));
+        const actualSide = cellPx * totalCells;
+        const qrStartX = padPx;
+        const qrStartY = Math.round(topPadPx + (innerH - actualSide) / 2);
+
+        ctx.fillStyle = '#000000';
+        for (let r = 0; r < encodedQr.size; r++) {
+          for (let c = 0; c < encodedQr.size; c++) {
+            if (encodedQr.modules[r][c]) {
+              ctx.fillRect(
+                qrStartX + (c + quiet) * cellPx,
+                qrStartY + (r + quiet) * cellPx,
+                cellPx,
+                cellPx
+              );
+            }
+          }
+        }
+
+        const rightX = qrStartX + actualSide + colGapPx;
+        const rightW = Math.max(20, canvasW - padPx - rightX);
+        const lineGap = Math.max(2, Math.round((isTiny ? 0.02 : 0.04) * pxPerCm));
+
+        const items: Array<{ text: string; font: string; height: number; dividerBefore?: boolean }> = [];
+        if (config.showStoreName) {
+          items.push({
+            text: 'VIVIDA CRYSTAL',
+            font: `800 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
+            height: storeLineH,
+          });
+        }
+        if (config.showStoneName && displayName) {
+          items.push({
+            text: displayName,
+            font: `700 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`,
+            height: nameLineH,
+          });
+        }
+        if (config.showSkuText) {
+          items.push({
+            text: targetProduct.sku,
+            font: `900 ${skuFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+            height: skuLineH,
+          });
+        }
+        if (config.showWeightAndDim && specsLine) {
+          items.push({
+            text: specsLine,
+            font: `600 ${metaFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
+            height: Math.round(metaFontPx * 1.15),
+            dividerBefore: items.length > 0,
+          });
+        }
+        if (config.showPrice && priceText) {
+          items.push({
+            text: priceText,
+            font: `900 ${priceFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`,
+            height: Math.round(priceFontPx * 1.15),
+            dividerBefore: !(config.showWeightAndDim && specsLine) && items.length > 0,
+          });
+        }
+
+        const totalBlockH = items.reduce(
+          (sum, it, idx) => sum + it.height + (idx > 0 ? lineGap : 0) + (it.dividerBefore ? dividerGap * 2 : 0),
+          0
+        );
+        let curRightY = Math.round(topPadPx + Math.max(0, (innerH - totalBlockH) / 2));
+
+        ctx.textAlign = 'left';
+        items.forEach((it, idx) => {
+          if (idx > 0) curRightY += lineGap;
+          if (it.dividerBefore) {
+            curRightY += dividerGap;
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(rightX, curRightY);
+            ctx.lineTo(rightX + rightW, curRightY);
+            ctx.stroke();
+            curRightY += dividerGap;
+          }
+          ctx.font = it.font;
+          ctx.fillText(it.text, rightX, curRightY, rightW);
+          curRightY += it.height;
+        });
+        return;
+      }
+
       let textY = topPadPx;
 
       // Optional: Store Name (only if enabled, placed above stone name)
@@ -1236,6 +1410,105 @@ export default function BarcodePrintModal({
       ? slotProduct.name || slotProduct.stone_type
       : slotProduct.stone_type || slotProduct.name;
 
+    if (isQrMode && slotQr) {
+      const hasSlotSpecsOrPrice =
+        (config.showWeightAndDim && Boolean(slotSpecs)) || (config.showPrice && Boolean(slotPrice));
+      return (
+        <div
+          key={`slot-${slotIndex}`}
+          style={{
+            width: `${config.widthCm}cm`,
+            height: `${slotH}cm`,
+            padding: `${metrics.paddingCm}cm`,
+          }}
+          className="relative bg-white text-black flex flex-row items-center justify-start gap-[0.12cm] text-left overflow-hidden select-none"
+        >
+          {config.splitSheet && (
+            <span className="absolute top-0.5 right-1 text-[7.5px] font-extrabold text-slate-300 uppercase select-none pointer-events-none">
+              {slotIndex === 0 ? 'บน' : 'ล่าง'}
+            </span>
+          )}
+
+          {/* Left: Square QR Code */}
+          <div className="h-[92%] max-w-[46%] aspect-square shrink-0 flex items-center justify-center">
+            <svg
+              viewBox={`0 0 ${slotQr.size + 2} ${slotQr.size + 2}`}
+              preserveAspectRatio="xMidYMid meet"
+              className="w-full h-full block"
+              style={{ shapeRendering: 'crispEdges' }}
+            >
+              {slotQr.modules.map((row, rIdx) =>
+                row.map((on, cIdx) =>
+                  on ? (
+                    <rect
+                      key={`${rIdx}-${cIdx}`}
+                      x={cIdx + 1}
+                      y={rIdx + 1}
+                      width={1}
+                      height={1}
+                      fill="#000000"
+                    />
+                  ) : null
+                )
+              )}
+            </svg>
+          </div>
+
+          {/* Right: Product Info */}
+          <div className="flex-1 min-w-0 flex flex-col justify-center items-start gap-[0.03cm]">
+            {config.showStoreName && (
+              <div
+                style={{ fontSize: `${metrics.storeFontPt}pt` }}
+                className="font-extrabold tracking-wider uppercase leading-none truncate w-full text-black"
+              >
+                VIVIDA CRYSTAL
+              </div>
+            )}
+
+            {config.showStoneName && (
+              <div
+                style={{ fontSize: `${metrics.nameFontPt}pt` }}
+                className="font-bold leading-tight truncate w-full text-slate-900"
+              >
+                {slotDisplayName}
+              </div>
+            )}
+
+            {config.showSkuText && (
+              <div
+                style={{ fontSize: `${metrics.skuFontPt}pt` }}
+                className="font-mono font-black tracking-wide leading-none truncate w-full text-black"
+              >
+                {slotProduct.sku}
+              </div>
+            )}
+
+            {hasSlotSpecsOrPrice && (
+              <div className="w-full border-t border-slate-200 my-[0.02cm]" />
+            )}
+
+            {config.showWeightAndDim && slotSpecs && (
+              <div
+                style={{ fontSize: `${metrics.metaFontPt}pt` }}
+                className="font-semibold text-slate-800 truncate w-full leading-none"
+              >
+                {slotSpecs}
+              </div>
+            )}
+
+            {config.showPrice && slotPrice && (
+              <div
+                style={{ fontSize: `${metrics.priceFontPt}pt` }}
+                className="font-black text-black leading-none"
+              >
+                {slotPrice}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         key={`slot-${slotIndex}`}
@@ -1366,23 +1639,23 @@ export default function BarcodePrintModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 cursor-pointer"
+      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-5 cursor-pointer"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-4xl w-full max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 cursor-default"
+        className="bg-slate-50 rounded-t-2xl sm:rounded-2xl max-w-7xl w-full max-h-[94dvh] sm:max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200 cursor-default"
       >
         {/* Sticky Header */}
-        <div className="shrink-0 px-5 sm:px-6 py-4 bg-slate-900 text-white flex items-center justify-between gap-3">
+        <div className="shrink-0 px-5 sm:px-6 py-4 bg-slate-900 text-white border-b border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-purple-600/30 border border-purple-400/30 rounded-2xl text-purple-300 shrink-0">
+            <div className="p-2 bg-white/10 border border-white/15 rounded-xl text-purple-300 shrink-0">
               <Printer className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base sm:text-lg truncate">
-                ปริ้นบาร์โค้ด (NIIMBOT B2 Pro & EasyPrint ES-9920EW)
+              <h3 className="font-bold text-base sm:text-lg tracking-tight truncate">
+                ปริ้นฉลากรหัสสินค้า (NIIMBOT B2 Pro &amp; EasyPrint ES-9920EW)
               </h3>
-              <p className="text-xs text-slate-300 truncate">
+              <p className="text-xs text-slate-300 truncate tabular-nums">
                 ขนาดป้าย: <strong className="text-amber-300">{config.widthCm} × {config.heightCm} cm</strong> ({Math.round(config.widthCm * 10)} × {Math.round(config.heightCm * 10)} mm)
                 {config.columnsPerRow > 1 ? ` • เรียง ${config.columnsPerRow} ดวง/แถว` : ''}
                 {config.splitSheet
@@ -1394,7 +1667,7 @@ export default function BarcodePrintModal({
 
           <button
             onClick={onClose}
-            className="p-2 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition shrink-0"
+            className="p-2 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors shrink-0"
             aria-label="ปิดหน้าต่าง"
           >
             <X className="w-5 h-5" />
@@ -1407,16 +1680,16 @@ export default function BarcodePrintModal({
           <div className="space-y-2.5">
             <label className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">
               <Printer className="w-4 h-4 text-purple-600" />
-              <span>เลือกเครื่องพิมพ์บาร์โค้ดที่ใช้งาน:</span>
+              <span>เลือกเครื่องพิมพ์ที่ใช้งาน:</span>
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => handleSelectPrinterProfile('niimbot_b21_pro')}
-                className={`p-3 rounded-2xl border text-left transition flex items-start gap-2.5 ${
+                className={`p-3.5 rounded-xl border text-left cursor-pointer transition-colors flex items-start gap-2.5 ${
                   config.printerProfile === 'niimbot_b21_pro'
-                    ? 'bg-purple-950 text-white border-purple-800 shadow-md ring-2 ring-purple-500/40'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                 }`}
               >
                 <Smartphone
@@ -1427,17 +1700,21 @@ export default function BarcodePrintModal({
                   }`}
                 />
                 <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
+                  <div className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
                     <span>NIIMBOT B2 Pro</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200 font-bold">
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                      config.printerProfile === 'niimbot_b21_pro'
+                        ? 'bg-purple-500/30 text-purple-200'
+                        : 'bg-purple-50 text-purple-700'
+                    }`}>
                       300 DPI
                     </span>
                   </div>
                   <p
                     className={`text-[11px] mt-0.5 ${
                       config.printerProfile === 'niimbot_b21_pro'
-                        ? 'text-purple-200'
-                        : 'text-slate-400'
+                        ? 'text-slate-300'
+                        : 'text-slate-500'
                     }`}
                   >
                     สั่งปริ้นตรงจากหน้าเว็บผ่าน Bluetooth / สาย USB ไม่ต้องโหลดไฟล์
@@ -1448,10 +1725,10 @@ export default function BarcodePrintModal({
               <button
                 type="button"
                 onClick={() => handleSelectPrinterProfile('easyprint_es9920ew')}
-                className={`p-3 rounded-2xl border text-left transition flex items-start gap-2.5 ${
+                className={`p-3.5 rounded-xl border text-left cursor-pointer transition-colors flex items-start gap-2.5 ${
                   config.printerProfile === 'easyprint_es9920ew'
-                    ? 'bg-blue-950 text-white border-blue-800 shadow-md ring-2 ring-blue-500/40'
-                    : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                 }`}
               >
                 <Wifi
@@ -1462,17 +1739,21 @@ export default function BarcodePrintModal({
                   }`}
                 />
                 <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-extrabold flex items-center gap-1.5">
+                  <div className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
                     <span>EasyPrint ES-9920EW</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/30 text-blue-200 font-bold">
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                      config.printerProfile === 'easyprint_es9920ew'
+                        ? 'bg-blue-500/30 text-blue-200'
+                        : 'bg-blue-50 text-blue-700'
+                    }`}>
                       Wi-Fi/USB
                     </span>
                   </div>
                   <p
                     className={`text-[11px] mt-0.5 ${
                       config.printerProfile === 'easyprint_es9920ew'
-                        ? 'text-blue-200'
-                        : 'text-slate-400'
+                        ? 'text-slate-300'
+                        : 'text-slate-500'
                     }`}
                   >
                     หน้ากว้างสูงสุด 10.8 cm • รองรับสติกเกอร์ 1–3 ตอนเรียง
@@ -1483,9 +1764,9 @@ export default function BarcodePrintModal({
               <button
                 type="button"
                 onClick={() => handleSelectPrinterProfile('a4_sheet')}
-                className={`p-3 rounded-2xl border text-left transition flex items-start gap-2.5 ${
+                className={`p-3.5 rounded-xl border text-left cursor-pointer transition-colors flex items-start gap-2.5 ${
                   config.printerProfile === 'a4_sheet'
-                    ? 'bg-slate-900 text-white border-slate-800 shadow-md'
+                    ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                 }`}
               >
@@ -1495,10 +1776,10 @@ export default function BarcodePrintModal({
                   }`}
                 />
                 <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-extrabold">กระดาษสติกเกอร์แผ่น A4</div>
+                  <div className="text-xs sm:text-sm font-bold">กระดาษสติกเกอร์แผ่น A4</div>
                   <p
                     className={`text-[11px] mt-0.5 ${
-                      config.printerProfile === 'a4_sheet' ? 'text-slate-300' : 'text-slate-400'
+                      config.printerProfile === 'a4_sheet' ? 'text-slate-300' : 'text-slate-500'
                     }`}
                   >
                     เรียงหลายดวงในแผ่น A4 พร้อมเส้นประตัด
@@ -1787,17 +2068,17 @@ export default function BarcodePrintModal({
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* LEFT COLUMN: Size & Display Settings */}
             <div className="lg:col-span-7 space-y-5">
               {/* 1. Custom Size in CM */}
-              <div className="p-4 sm:p-5 bg-purple-50/60 border border-purple-200/80 rounded-2xl space-y-4">
+              <div className="p-4 sm:p-5 bg-white border border-slate-200 rounded-2xl space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-xs sm:text-sm font-bold text-purple-950 flex items-center gap-1.5">
+                  <label className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5">
                     <Ruler className="w-4 h-4 text-purple-600" />
                     <span>1. กำหนดไซส์สติกเกอร์ที่จะปริ้น (หน่วย: cm)</span>
                   </label>
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 bg-purple-200/70 text-purple-900 rounded-full">
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 bg-purple-50 text-purple-800 border border-purple-200 rounded-lg tabular-nums">
                     {config.widthCm} × {config.heightCm} cm ({Math.round(config.widthCm * 10)} × {Math.round(config.heightCm * 10)} มม.)
                   </span>
                 </div>
@@ -2321,9 +2602,9 @@ export default function BarcodePrintModal({
             </div>
 
             {/* RIGHT COLUMN: Real-Size Preview & Product Queue */}
-            <div className="lg:col-span-5 flex flex-col justify-between space-y-5">
+            <div className="lg:col-span-5 lg:sticky lg:top-0 flex flex-col justify-start space-y-5">
               {/* Live Real-Scale Sticker Preview */}
-              <div className="p-4 sm:p-5 bg-slate-900 rounded-2xl text-white flex flex-col items-center justify-center space-y-3 overflow-x-auto">
+              <div className="p-4 sm:p-5 bg-slate-900 rounded-2xl border border-slate-800 text-white flex flex-col items-center justify-center space-y-3 overflow-x-auto">
                 <div className="w-full flex items-center justify-between text-xs text-slate-300">
                   <span className="font-bold flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -2585,22 +2866,22 @@ export default function BarcodePrintModal({
         </div>
 
         {/* Sticky Bottom Footer (Safe-area aware for iPhone 15) */}
-        <div className="shrink-0 px-5 sm:px-6 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="shrink-0 px-5 sm:px-6 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 text-slate-700 font-bold text-xs sm:text-sm hover:bg-slate-100 transition"
+            className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-xs sm:text-sm hover:bg-slate-50 cursor-pointer transition-colors"
           >
             ปิดหน้าต่าง
           </button>
 
-          <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 sm:flex-initial justify-end">
             {config.printerProfile === 'niimbot_b21_pro' && (
               <button
                 type="button"
                 onClick={handleDirectNiimbotPrint}
                 disabled={totalLabels === 0 || isDirectPrinting}
-                className="flex-1 sm:flex-initial px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-700 hover:via-teal-700 hover:to-cyan-700 disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 active:scale-95 transition"
+                className="flex-1 sm:flex-initial px-5 py-2.5 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors tabular-nums"
                 title="สั่งปริ้นตรงเข้าเครื่อง NIIMBOT B21 / B2 Pro ผ่าน Bluetooth / USB ทันที ไม่ต้องโหลดไฟล์"
               >
                 {isDirectPrinting ? (
@@ -2622,10 +2903,10 @@ export default function BarcodePrintModal({
               type="button"
               onClick={handlePrintLabels}
               disabled={totalLabels === 0}
-              className={`px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 active:scale-95 transition ${
+              className={`px-4 py-2.5 min-h-[44px] rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors tabular-nums ${
                 config.printerProfile === 'niimbot_b21_pro'
                   ? 'bg-slate-900 hover:bg-slate-800 text-white'
-                  : 'flex-1 sm:flex-initial px-5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white shadow-lg shadow-purple-600/25'
+                  : 'flex-1 sm:flex-initial px-5 bg-purple-700 hover:bg-purple-800 text-white'
               } disabled:opacity-50`}
             >
               <Printer className="w-4 h-4 shrink-0" />
