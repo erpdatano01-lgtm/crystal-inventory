@@ -1639,20 +1639,25 @@ export default function NewProductPage() {
                   <label className="text-xs font-semibold text-slate-700">
                     ราคาทุน (฿)
                   </label>
-                  {(!costPrice || parseFloat(costPrice) <= 0) && (
+                  {costPrice.trim() === '' ? (
                     <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-1.5 py-0.5 rounded border border-amber-300 whitespace-nowrap shrink-0">
                       ยังไม่ระบุ
                     </span>
-                  )}
+                  ) : parseFloat(costPrice) === 0 ? (
+                    <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 whitespace-nowrap shrink-0">
+                      ได้ฟรี (฿0)
+                    </span>
+                  ) : null}
                 </div>
                 <input
                   type="number"
                   step="any"
-                  placeholder="0.00"
+                  min="0"
+                  placeholder="0 (ถ้าได้ฟรีใส่ 0)"
                   value={costPrice}
                   onChange={(e) => setCostPrice(e.target.value)}
-                  className={`w-full h-11 px-3 sm:px-3.5 text-base sm:text-sm placeholder:text-sm rounded-xl focus:ring-2 outline-none font-bold transition ${
-                    !costPrice || parseFloat(costPrice) <= 0
+                  className={`w-full h-11 px-3 sm:px-3.5 text-base sm:text-sm placeholder:text-xs rounded-xl focus:ring-2 outline-none font-bold transition ${
+                    costPrice.trim() === ''
                       ? 'bg-amber-50/50 border-2 border-amber-300 text-slate-800 focus:ring-amber-400'
                       : 'bg-white border border-slate-300 text-slate-800 focus:ring-purple-500'
                   }`}

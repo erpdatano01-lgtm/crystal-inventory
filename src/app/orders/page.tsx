@@ -2041,8 +2041,11 @@ export default function OrdersPage() {
                       <input
                         type="number"
                         min="0"
-                        value={discount}
-                        onChange={(e) => setDiscount(Number(e.target.value) || 0)}
+                        placeholder="0"
+                        value={discount === 0 ? '' : discount}
+                        onChange={(e) =>
+                          setDiscount(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))
+                        }
                         className="w-full px-3 py-2 text-base sm:text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none"
                       />
                     </div>
@@ -2052,8 +2055,11 @@ export default function OrdersPage() {
                       <input
                         type="number"
                         min="0"
-                        value={shippingFee}
-                        onChange={(e) => setShippingFee(Number(e.target.value) || 0)}
+                        placeholder="0"
+                        value={shippingFee === 0 ? '' : shippingFee}
+                        onChange={(e) =>
+                          setShippingFee(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))
+                        }
                         className="w-full px-3 py-2 text-base sm:text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none"
                       />
                     </div>

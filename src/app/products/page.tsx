@@ -316,8 +316,8 @@ export default function ProductsPage() {
       weight_grams: product.weight_grams,
       dimensions: product.dimensions,
       grade_origin: product.grade_origin === 'รอลงข้อมูลเพิ่มเติม' ? '' : product.grade_origin,
-      cost_price: product.cost_price,
-      selling_price: product.selling_price,
+      cost_price: product.status === 'PREP' && !product.cost_price ? undefined : product.cost_price,
+      selling_price: product.status === 'PREP' && !product.selling_price ? undefined : product.selling_price,
       min_price: product.min_price,
       storage_location: product.storage_location || detectedShape,
       campaign_tag: product.campaign_tag || null,
@@ -525,6 +525,8 @@ export default function ProductsPage() {
       } else {
         const payload = {
           ...editForm,
+          cost_price: Number(editForm.cost_price) || 0,
+          selling_price: Number(editForm.selling_price) || 0,
           sku: cleanSku,
           qty_on_hand:
             editForm.item_type === 'BULK'
@@ -2468,19 +2470,30 @@ export default function ProductsPage() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-semibold text-slate-600">ราคาทุน (฿)</label>
-                      {(!editForm.cost_price || editForm.cost_price <= 0) && (
+                      {editForm.cost_price === undefined || editForm.cost_price === null ? (
                         <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-1.5 py-0.2 rounded border border-amber-300">
                           ยังไม่ระบุ
                         </span>
-                      )}
+                      ) : Number(editForm.cost_price) === 0 ? (
+                        <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                          ได้ฟรี (฿0)
+                        </span>
+                      ) : null}
                     </div>
                     <input
                       type="number"
                       step="any"
-                      value={editForm.cost_price ?? ''}
-                      onChange={(e) => setEditForm((f) => ({ ...f, cost_price: parseFloat(e.target.value) || 0 }))}
+                      min="0"
+                      placeholder="0 (ถ้าได้ฟรีใส่ 0)"
+                      value={editForm.cost_price === undefined || editForm.cost_price === null ? '' : editForm.cost_price}
+                      onChange={(e) =>
+                        setEditForm((f) => ({
+                          ...f,
+                          cost_price: e.target.value === '' ? undefined : parseFloat(e.target.value),
+                        }))
+                      }
                       className={`w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm focus:outline-none focus:ring-2 ${
-                        !editForm.cost_price || editForm.cost_price <= 0
+                        editForm.cost_price === undefined || editForm.cost_price === null
                           ? 'bg-amber-50/50 border-2 border-amber-300 focus:ring-amber-400'
                           : 'border border-slate-200 focus:ring-blue-400'
                       }`}
@@ -2489,7 +2502,7 @@ export default function ProductsPage() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-semibold text-slate-600">ราคาขาย (฿)</label>
-                      {(!editForm.selling_price || editForm.selling_price <= 0) ? (
+                      {(editForm.selling_price === undefined || editForm.selling_price === null || editForm.selling_price <= 0) ? (
                         <span className="text-[10px] text-amber-800 font-bold bg-amber-100 px-1.5 py-0.2 rounded border border-amber-300">
                           🟡 รอตั้งราคา
                         </span>
@@ -2502,10 +2515,17 @@ export default function ProductsPage() {
                     <input
                       type="number"
                       step="any"
-                      value={editForm.selling_price ?? ''}
-                      onChange={(e) => setEditForm((f) => ({ ...f, selling_price: parseFloat(e.target.value) || 0 }))}
+                      min="0"
+                      placeholder="0.00"
+                      value={editForm.selling_price === undefined || editForm.selling_price === null ? '' : editForm.selling_price}
+                      onChange={(e) =>
+                        setEditForm((f) => ({
+                          ...f,
+                          selling_price: e.target.value === '' ? undefined : parseFloat(e.target.value),
+                        }))
+                      }
                       className={`w-full px-3.5 py-2.5 rounded-xl text-base sm:text-sm focus:outline-none focus:ring-2 font-bold ${
-                        !editForm.selling_price || editForm.selling_price <= 0
+                        editForm.selling_price === undefined || editForm.selling_price === null || editForm.selling_price <= 0
                           ? 'bg-amber-50 border-2 border-amber-400 text-amber-900 focus:ring-amber-400'
                           : 'border border-slate-200 text-emerald-700 focus:ring-blue-400'
                       }`}
