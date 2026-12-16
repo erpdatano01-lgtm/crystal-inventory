@@ -2486,6 +2486,7 @@ export default function ProductsPage() {
                       min="0"
                       placeholder="0 (ถ้าได้ฟรีใส่ 0)"
                       value={editForm.cost_price === undefined || editForm.cost_price === null ? '' : editForm.cost_price}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) =>
                         setEditForm((f) => ({
                           ...f,
@@ -2518,6 +2519,7 @@ export default function ProductsPage() {
                       min="0"
                       placeholder="0.00"
                       value={editForm.selling_price === undefined || editForm.selling_price === null ? '' : editForm.selling_price}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) =>
                         setEditForm((f) => ({
                           ...f,
@@ -2536,7 +2538,10 @@ export default function ProductsPage() {
                     <input
                       type="number"
                       step="any"
+                      min="0"
+                      placeholder="0.00"
                       value={editForm.min_price ?? ''}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) => setEditForm((f) => ({ ...f, min_price: e.target.value ? parseFloat(e.target.value) : null }))}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 text-amber-800"
                     />

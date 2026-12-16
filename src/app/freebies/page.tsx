@@ -944,12 +944,14 @@ export default function FreebiesPage() {
                       type="number"
                       step="any"
                       min="0"
-                      value={editForm.cost_price ?? ''}
+                      placeholder="0"
+                      value={editForm.cost_price === undefined || editForm.cost_price === null ? '' : editForm.cost_price}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) => {
                         const raw = e.target.value;
                         setEditForm((f) => ({
                           ...f,
-                          cost_price: raw === '' ? 0 : parseFloat(raw),
+                          cost_price: raw === '' ? undefined : parseFloat(raw),
                         }));
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-700"
@@ -960,12 +962,14 @@ export default function FreebiesPage() {
                     <input
                       type="number"
                       min="0"
-                      value={editForm.qty_on_hand ?? ''}
+                      placeholder="0"
+                      value={editForm.qty_on_hand === undefined || editForm.qty_on_hand === null ? '' : editForm.qty_on_hand}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) => {
                         const raw = e.target.value;
                         setEditForm((f) => ({
                           ...f,
-                          qty_on_hand: raw === '' ? 0 : parseInt(raw, 10),
+                          qty_on_hand: raw === '' ? undefined : parseInt(raw, 10),
                         }));
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"

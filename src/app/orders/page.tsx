@@ -1622,8 +1622,12 @@ export default function OrdersPage() {
                       <input
                         type="number"
                         min={0}
-                        value={freeShippingThreshold}
-                        onChange={(e) => setFreeShippingThreshold(Number(e.target.value) || 0)}
+                        placeholder="0"
+                        value={freeShippingThreshold === 0 ? '' : freeShippingThreshold}
+                        onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                        onChange={(e) =>
+                          setFreeShippingThreshold(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))
+                        }
                         className="w-32 px-3 py-1.5 text-sm font-bold text-right bg-white border border-indigo-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
@@ -2390,9 +2394,11 @@ export default function OrdersPage() {
                             <input
                               type="number"
                               min={0}
-                              value={it.unit_price}
+                              placeholder="0"
+                              value={it.unit_price === 0 ? '' : it.unit_price}
+                              onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                               onChange={(e) => {
-                                const val = Number(e.target.value) || 0;
+                                const val = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0);
                                 setBoxExtraItems((prev) =>
                                   prev.map((x, i) => (i === idx ? { ...x, unit_price: val } : x))
                                 );

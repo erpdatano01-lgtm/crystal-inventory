@@ -554,7 +554,9 @@ export default function StandsPage() {
                   <input
                     type="number"
                     min={0}
+                    placeholder="0"
                     value={editQty}
+                    onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                     onChange={(e) => setEditQty(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl"
                   />
@@ -565,7 +567,9 @@ export default function StandsPage() {
                     type="number"
                     step="any"
                     min={0}
+                    placeholder="0"
                     value={editCost}
+                    onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                     onChange={(e) => setEditCost(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl"
                   />
@@ -576,7 +580,9 @@ export default function StandsPage() {
                     type="number"
                     step="any"
                     min={0}
+                    placeholder="0"
                     value={editSell}
+                    onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                     onChange={(e) => setEditSell(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl"
                   />

@@ -670,10 +670,14 @@ export default function CampaignsPage() {
                       </label>
                       <input
                         type="number"
-                        min={5}
+                        min={0}
                         max={70}
-                        value={targetProfitPct}
-                        onChange={(e) => setTargetProfitPct(Number(e.target.value) || 30)}
+                        placeholder="30"
+                        value={targetProfitPct === 0 ? '' : targetProfitPct}
+                        onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
+                        onChange={(e) =>
+                          setTargetProfitPct(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0))
+                        }
                         className="w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
                       />
                     </div>
@@ -811,7 +815,9 @@ export default function CampaignsPage() {
                                     <input
                                       type="number"
                                       min={0}
-                                      value={draftPrice}
+                                      placeholder="0"
+                                      value={draftPrice === '0' ? '' : draftPrice}
+                                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                                       onChange={(e) =>
                                         setEditingPriceMap((prev) => ({
                                           ...prev,

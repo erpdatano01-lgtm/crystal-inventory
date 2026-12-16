@@ -515,7 +515,9 @@ export default function StoneFreebiesPage() {
                     <input
                       type="number"
                       min={0}
+                      placeholder="0"
                       value={editQty}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) => setEditQty(e.target.value)}
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                       required
@@ -529,7 +531,9 @@ export default function StoneFreebiesPage() {
                       type="number"
                       min={0}
                       step="0.01"
+                      placeholder="0"
                       value={editCost}
+                      onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                       onChange={(e) => setEditCost(e.target.value)}
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                       required

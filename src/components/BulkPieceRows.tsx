@@ -209,8 +209,10 @@ export default function BulkPieceRows({
                 <input
                   type="number"
                   step="any"
-                  placeholder="0"
+                  min="0"
+                  placeholder="0 (ฟรีใส่ 0)"
                   value={row.costPrice}
+                  onFocus={(e) => { if (e.target.value === '0') e.target.select(); }}
                   onChange={(e) => onChangePiece(idx, { costPrice: e.target.value })}
                   className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none text-xs sm:text-sm font-bold text-slate-800"
                 />
