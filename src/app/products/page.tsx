@@ -57,6 +57,7 @@ import {
   Printer,
   Gift,
   Tag,
+  TableProperties,
 } from 'lucide-react';
 import GoogleSheetsModal from '@/components/GoogleSheetsModal';
 import BarcodePrintModal from '@/components/BarcodePrintModal';
@@ -69,6 +70,7 @@ import ImageUploader from '@/components/ImageUploader';
 import VideoUploader from '@/components/VideoUploader';
 import StoneTypeCombobox from '@/components/StoneTypeCombobox';
 import StoneShapeIcon from '@/components/StoneShapeIcon';
+import PrepQuickFillSheet from '@/components/PrepQuickFillSheet';
 import {
   StoneShapeItem,
   StoneTypeItem,
@@ -128,6 +130,7 @@ export default function ProductsPage() {
   const [printStatusFilter, setPrintStatusFilter] = useState<'ALL' | 'UNPRINTED' | 'PRINTED'>('ALL');
   const [printedMap, setPrintedMap] = useState<Record<string, string>>({});
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const [showQuickFill, setShowQuickFill] = useState(false);
 
   // Read ?lot= and ?type= parameter from URL on load
   useEffect(() => {
@@ -601,10 +604,12 @@ export default function ProductsPage() {
     [products]
   );
 
-  const prepCount = useMemo(
-    () => stoneProducts.filter((p) => p.status === 'PREP').length,
+  const prepProducts = useMemo(
+    () => stoneProducts.filter((p) => p.status === 'PREP'),
     [stoneProducts]
   );
+
+  const prepCount = prepProducts.length;
 
   const stoneFreebiesCount = useMemo(
     () => products.filter((p) => isStoneFreebie(p)).length,
@@ -920,6 +925,21 @@ export default function ProductsPage() {
               >
                 รอลงข้อมูล ({prepCount})
               </button>
+              {prepCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickFill((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold text-xs transition border cursor-pointer tabular-nums ${
+                    showQuickFill
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                  }`}
+                  title="เปิดตารางกรอกข้อมูลรวดเดียวเหมือน Excel สำหรับรายการ PREP"
+                >
+                  <TableProperties className="w-3.5 h-3.5" />
+                  <span>กรอกด่วนแบบตาราง ({prepCount})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -1216,8 +1236,23 @@ export default function ProductsPage() {
           </div>
         )}
 
-        {/* PRODUCTS LIST */}
-        {loading ? (
+        {/* PRODUCTS LIST or PREP QUICK-FILL SHEET */}
+        {showQuickFill && prepProducts.length > 0 ? (
+          <PrepQuickFillSheet
+            prepProducts={prepProducts}
+            allProducts={products}
+            lots={lots}
+            shapes={shapes}
+            stones={stones}
+            onClose={() => setShowQuickFill(false)}
+            onSaved={(updatedItems) => {
+              const updatedMap = new Map(updatedItems.map((u) => [u.id, u]));
+              setProducts((prev) => prev.map((p) => updatedMap.get(p.id) || p));
+              setShowQuickFill(false);
+              showToast(`บันทึกข้อมูล ${updatedItems.length} ชิ้นเรียบร้อยแล้ว ✓`);
+            }}
+          />
+        ) : loading ? (
           <div className="bg-white rounded-3xl p-16 text-center text-slate-400 border border-slate-200 shadow-sm">
             <div className="w-8 h-8 border-2 border-purple-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
             <p className="text-sm font-semibold text-slate-600">กำลังโหลดรายการสต็อกหิน...</p>

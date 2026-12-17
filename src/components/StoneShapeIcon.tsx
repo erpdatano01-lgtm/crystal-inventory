@@ -53,11 +53,73 @@ export default function StoneShapeIcon({ shape, className = 'w-4 h-4' }: StoneSh
     );
   }
 
-  // Palm / Heart / Worry stone / Cabochon
+  // Cabochon / Teardrop (ทรงหยดน้ำ)
+  if (s.includes('cabochon') || s.includes('cab') || s.includes('หยดน้ำ') || s.includes('คาโบ')) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+        <path
+          d="M12 3.5C12 3.5 18 10.2 18 14.2C18 17.6 15.3 20.5 12 20.5C8.7 20.5 6 17.6 6 14.2C6 10.2 12 3.5 12 3.5Z"
+          className="fill-sky-100 stroke-sky-600"
+          strokeWidth="1.75"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9.5 13.5C9.5 11.8 10.6 9.8 11.4 8.6"
+          className="stroke-white"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  // Tumbled (ทรงหินก้อนมน)
+  if (s.includes('tumble') || s.includes('pebble') || s.includes('กลิ้ง') || s.includes('หินก้อน')) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+        <path
+          d="M6.2 10.2C7.4 6.8 10.8 5.5 14.5 6.4C17.8 7.2 19.8 10.2 19.2 13.8C18.6 17.2 15.2 18.8 11.2 18.5C7.2 18.2 4.8 14.2 6.2 10.2Z"
+          className="fill-violet-100 stroke-violet-600"
+          strokeWidth="1.75"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9.2 9.5C10.3 8.5 11.8 8.2 13.2 8.4"
+          className="stroke-white"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  // Sliced / Slab (สี่เหลี่ยมผืนผ้า)
+  if (s.includes('slice') || s.includes('slab') || s.includes('แผ่น') || s.includes('สี่เหลี่ยม')) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+        <rect
+          x="4"
+          y="6.5"
+          width="16"
+          height="11"
+          rx="2.2"
+          className="fill-emerald-100 stroke-emerald-600"
+          strokeWidth="1.75"
+        />
+        <path
+          d="M8.5 9.5L11.5 14.5M12.5 9.5L14.5 12.8"
+          className="stroke-white"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  // Palm / Heart / Worry stone
   if (
     s.includes('palm') ||
     s.includes('heart') ||
-    s.includes('cab') ||
     s.includes('polished') ||
     s.includes('มน') ||
     s.includes('หัวใจ')
