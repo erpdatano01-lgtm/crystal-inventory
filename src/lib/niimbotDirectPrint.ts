@@ -1272,8 +1272,13 @@ function drawNiimbotLabelRegion(
         }
         if (config.showWeightAndDim && specsLine) {
             const f = `700 ${metaFontPx}px -apple-system, BlinkMacSystemFont, sans-serif`;
+            ctx.font = f;
+            const specLines =
+                weightText && dimText && ctx.measureText(specsLine).width > rightW
+                    ? [`${weightText} •`, ...wrapCanvasLines(dimText, f, rightW)]
+                    : wrapCanvasLines(specsLine, f, rightW);
             items.push({
-                lines: wrapCanvasLines(specsLine, f, rightW),
+                lines: specLines,
                 font: f,
                 lineH: Math.round(metaFontPx * 1.15),
                 dividerBefore: items.length > 0,

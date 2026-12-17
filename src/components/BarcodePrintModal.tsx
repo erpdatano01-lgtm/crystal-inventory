@@ -1160,8 +1160,13 @@ export default function BarcodePrintModal({
         }
         if (config.showWeightAndDim && specsLine) {
           const f = `600 ${metaFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.font = f;
+          const specLines =
+            weightText && dimText && ctx.measureText(specsLine).width > rightW
+              ? [`${weightText} •`, ...wrapCanvasLines(dimText, f, rightW)]
+              : wrapCanvasLines(specsLine, f, rightW);
           items.push({
-            lines: wrapCanvasLines(specsLine, f, rightW),
+            lines: specLines,
             font: f,
             lineH: Math.round(metaFontPx * 1.15),
             dividerBefore: items.length > 0,
@@ -1512,9 +1517,16 @@ export default function BarcodePrintModal({
             {config.showWeightAndDim && slotSpecs && (
               <div
                 style={{ fontSize: `${metrics.metaFontPt}pt` }}
-                className="font-semibold text-slate-800 whitespace-normal break-words w-full leading-[1.15]"
+                className="font-semibold text-slate-800 flex flex-wrap items-baseline gap-x-[0.06cm] w-full leading-[1.15]"
               >
-                {slotSpecs}
+                {slotWeight && slotDim ? (
+                  <>
+                    <span className="whitespace-nowrap">{slotWeight} •</span>
+                    <span className="break-words">{slotDim}</span>
+                  </>
+                ) : (
+                  <span className="break-words">{slotSpecs}</span>
+                )}
               </div>
             )}
 
