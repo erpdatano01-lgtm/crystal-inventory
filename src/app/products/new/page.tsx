@@ -109,11 +109,14 @@ export default function NewProductPage() {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasSavedDraft, setHasSavedDraft] = useState(false);
   const [duplicateBanner, setDuplicateBanner] = useState<{
     fromSku: string;
     fromName: string;
     newSku: string;
   } | null>(null);
+
+  const LS_NEW_PRODUCT_DRAFT = 'vivida_new_product_draft_v1';
 
   // Load lots, custom shapes, custom stones & existing skus (and handle Duplicate action)
   useEffect(() => {
@@ -227,14 +230,15 @@ export default function NewProductPage() {
         // Check URL params for ?mode=freebie or ?type=freebie or ?mode=full
         if (typeof window !== 'undefined') {
           const params = new URLSearchParams(window.location.search);
+          const hasFreebieParam =
+            params.get('mode') === 'freebie' ||
+            params.get('type') === 'freebie' ||
+            params.get('freebie') === 'true';
+
           if (params.get('mode') === 'full') {
             setEntryMode('FULL');
           }
-          if (
-            params.get('mode') === 'freebie' ||
-            params.get('type') === 'freebie' ||
-            params.get('freebie') === 'true'
-          ) {
+          if (hasFreebieParam) {
             setEntryMode('FULL');
             setIsFreebie(true);
             setSellingPrice('0');
@@ -249,6 +253,45 @@ export default function NewProductPage() {
             setSku(giftSku);
             setName(buildAutoProductName(initialStone, initialShape, true));
             setNameEditedManually(false);
+          } else {
+            // Restore unsaved form draft from localStorage
+            try {
+              const rawDraft = localStorage.getItem(LS_NEW_PRODUCT_DRAFT);
+              if (rawDraft) {
+                const d = JSON.parse(rawDraft);
+                if (d && typeof d === 'object') {
+                  if (d.entryMode === 'QUICK_PHOTO' || d.entryMode === 'FULL') setEntryMode(d.entryMode);
+                  if (typeof d.quickLotId === 'string') setQuickLotId(d.quickLotId);
+                  if (typeof d.quickStoneType === 'string') setQuickStoneType(d.quickStoneType);
+                  if (typeof d.quickShape === 'string') setQuickShape(d.quickShape);
+                  if (Array.isArray(d.quickPhotos)) setQuickPhotos(d.quickPhotos);
+                  if (d.quickNames && typeof d.quickNames === 'object') setQuickNames(d.quickNames);
+                  if (typeof d.lotId === 'string') setLotId(d.lotId);
+                  if (typeof d.stoneShape === 'string' && d.stoneShape) setStoneShape(d.stoneShape);
+                  if (typeof d.stoneType === 'string' && d.stoneType) setStoneType(d.stoneType);
+                  if (typeof d.name === 'string' && d.name) setName(d.name);
+                  if (typeof d.nameEditedManually === 'boolean') setNameEditedManually(d.nameEditedManually);
+                  if (d.itemType === 'UNIQUE' || d.itemType === 'BULK') setItemType(d.itemType);
+                  if (d.bulkWeightMode === 'EQUAL' || d.bulkWeightMode === 'DIFFERENT') setBulkWeightMode(d.bulkWeightMode);
+                  if (d.bulkPieces && typeof d.bulkPieces === 'object') setBulkPieces(d.bulkPieces);
+                  if (typeof d.weightGrams === 'string') setWeightGrams(d.weightGrams);
+                  if (typeof d.dimensions === 'string') setDimensions(d.dimensions);
+                  if (typeof d.gradeOrigin === 'string') setGradeOrigin(d.gradeOrigin);
+                  if (typeof d.costPrice === 'string') setCostPrice(d.costPrice);
+                  if (typeof d.sellingPrice === 'string') setSellingPrice(d.sellingPrice);
+                  if (typeof d.minPrice === 'string') setMinPrice(d.minPrice);
+                  if (typeof d.qtyOnHand === 'number') setQtyOnHand(d.qtyOnHand);
+                  if (typeof d.status === 'string') setStatus(d.status);
+                  if (typeof d.storageLocation === 'string') setStorageLocation(d.storageLocation);
+                  if (Array.isArray(d.thumbnailImages)) setThumbnailImages(d.thumbnailImages);
+                  if (Array.isArray(d.galleryImages)) setGalleryImages(d.galleryImages);
+                  if (typeof d.videoUrl === 'string' || d.videoUrl === null) setVideoUrl(d.videoUrl);
+                  setHasSavedDraft(true);
+                }
+              }
+            } catch {
+              // ignore invalid draft
+            }
           }
         }
       } finally {
@@ -557,6 +600,11 @@ export default function NewProductPage() {
         });
       }
 
+      try {
+        localStorage.removeItem(LS_NEW_PRODUCT_DRAFT);
+      } catch {
+        // ignore
+      }
       alert(`บันทึกรูปหินรอลงข้อมูล ${quickPhotos.length} ชิ้นเรียบร้อย! ไปใส่รายละเอียดต่อได้เลย`);
       router.push('/products?status=PREP');
     } catch (err: any) {
@@ -566,6 +614,84 @@ export default function NewProductPage() {
       setIsSavingQuick(false);
       setQuickProgress('');
     }
+  };
+
+  // Auto-save unsaved form draft to localStorage
+  useEffect(() => {
+    if (loading || duplicateBanner || isFreebie) return;
+    try {
+      const payload = {
+        entryMode,
+        quickLotId,
+        quickStoneType,
+        quickShape,
+        quickPhotos,
+        quickNames,
+        lotId,
+        stoneShape,
+        stoneType,
+        name,
+        nameEditedManually,
+        itemType,
+        bulkWeightMode,
+        bulkPieces,
+        weightGrams,
+        dimensions,
+        gradeOrigin,
+        costPrice,
+        sellingPrice,
+        minPrice,
+        qtyOnHand,
+        status,
+        storageLocation,
+        thumbnailImages,
+        galleryImages,
+        videoUrl,
+      };
+      localStorage.setItem(LS_NEW_PRODUCT_DRAFT, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    loading,
+    duplicateBanner,
+    isFreebie,
+    entryMode,
+    quickLotId,
+    quickStoneType,
+    quickShape,
+    quickPhotos,
+    quickNames,
+    lotId,
+    stoneShape,
+    stoneType,
+    name,
+    nameEditedManually,
+    itemType,
+    bulkWeightMode,
+    bulkPieces,
+    weightGrams,
+    dimensions,
+    gradeOrigin,
+    costPrice,
+    sellingPrice,
+    minPrice,
+    qtyOnHand,
+    status,
+    storageLocation,
+    thumbnailImages,
+    galleryImages,
+    videoUrl,
+  ]);
+
+  const handleClearNewProductDraft = () => {
+    if (!confirm('ต้องการล้างข้อมูลที่กรอกค้างไว้ทั้งหมดหรือไม่?')) return;
+    try {
+      localStorage.removeItem(LS_NEW_PRODUCT_DRAFT);
+    } catch {
+      // ignore
+    }
+    window.location.reload();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -659,6 +785,11 @@ export default function NewProductPage() {
         alert(`บันทึก${isFreebie ? 'ของแถม' : 'สินค้า'} ${sku} เข้าสต็อกสำเร็จ! พร้อมพิมพ์บาร์โค้ดได้ทันที`);
       }
 
+      try {
+        localStorage.removeItem(LS_NEW_PRODUCT_DRAFT);
+      } catch {
+        // ignore
+      }
       router.push(isFreebie && freebieKind === 'ACCESSORY' ? '/freebies' : '/products');
     } catch (err: any) {
       console.error(err);
@@ -674,22 +805,34 @@ export default function NewProductPage() {
 
       <main className="max-w-5xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5 flex-1">
         {/* Header with back button */}
-        <div className="flex items-center gap-3 pb-5 border-b border-zinc-200">
-          <Link
-            href="/products"
-            className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 transition-colors"
-            aria-label="กลับไปหน้าคลังหิน"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
-              รับหินเข้าสต็อก
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
-              ผูกล็อตนำเข้า สร้าง SKU อัตโนมัติ และแนบรูป/คลิป
-            </p>
+        <div className="flex items-center justify-between gap-3 pb-5 border-b border-zinc-200">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/products"
+              className="p-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-zinc-900 transition-colors"
+              aria-label="กลับไปหน้าคลังหิน"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
+                รับหินเข้าสต็อก
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
+                ผูกล็อตนำเข้า สร้าง SKU อัตโนมัติ และแนบรูป/คลิป
+              </p>
+            </div>
           </div>
+
+          {hasSavedDraft && !duplicateBanner && (
+            <button
+              type="button"
+              onClick={handleClearNewProductDraft}
+              className="px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-zinc-500 hover:text-rose-600 border border-zinc-200 text-xs font-semibold cursor-pointer transition-colors shrink-0"
+            >
+              ล้างฟอร์มที่ค้างไว้
+            </button>
+          )}
         </div>
 
         {/* Duplicate Banner */}

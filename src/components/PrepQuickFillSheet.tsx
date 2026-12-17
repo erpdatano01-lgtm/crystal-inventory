@@ -53,11 +53,73 @@ interface QuickFillRow {
   minPrice: string;
 }
 
+const LS_PREP_QUICK_FILL_DRAFT = 'vivida_prep_quick_fill_draft_v1';
+
+type SavedQuickFillDraft = Record<
+  string,
+  Pick<
+    QuickFillRow,
+    | 'selected'
+    | 'lotId'
+    | 'shape'
+    | 'stoneType'
+    | 'sku'
+    | 'skuManuallyEdited'
+    | 'name'
+    | 'nameManuallyEdited'
+    | 'weight'
+    | 'dimensions'
+    | 'costPrice'
+    | 'sellingPrice'
+    | 'minPrice'
+  >
+>;
+
+function readSavedDraftMap(): SavedQuickFillDraft {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LS_PREP_QUICK_FILL_DRAFT);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSavedDraftMap(rows: QuickFillRow[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    const map: SavedQuickFillDraft = {};
+    for (const r of rows) {
+      map[r.id] = {
+        selected: r.selected,
+        lotId: r.lotId,
+        shape: r.shape,
+        stoneType: r.stoneType,
+        sku: r.sku,
+        skuManuallyEdited: r.skuManuallyEdited,
+        name: r.name,
+        nameManuallyEdited: r.nameManuallyEdited,
+        weight: r.weight,
+        dimensions: r.dimensions,
+        costPrice: r.costPrice,
+        sellingPrice: r.sellingPrice,
+        minPrice: r.minPrice,
+      };
+    }
+    localStorage.setItem(LS_PREP_QUICK_FILL_DRAFT, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function buildInitialRows(
   prepProducts: Product[],
   allProducts: Product[],
   shapes: StoneShapeItem[],
-  stones: StoneTypeItem[]
+  stones: StoneTypeItem[],
+  applySavedDraft = true
 ): QuickFillRow[] {
   const prepIds = new Set(prepProducts.map((p) => p.id));
   const usedSkus = allProducts
@@ -65,8 +127,9 @@ function buildInitialRows(
     .map((p) => p.sku);
 
   const defaultStone = stones[0]?.id || 'Amethyst';
+  const savedDraft = applySavedDraft ? readSavedDraftMap() : {};
 
-  return prepProducts.map((p) => {
+  const initial = prepProducts.map((p) => {
     const detectedShape = inferShapeFromSkuOrName(
       p.name,
       p.sku,
@@ -82,45 +145,54 @@ function buildInitialRows(
       p.name.startsWith('หินรอลงข้อมูล') ||
       /^.+\s#\d+$/.test(p.name.trim());
 
-    const autoSku = isDraftSku
+    const draft = savedDraft[p.id];
+    const shapeToUse = draft?.shape ?? detectedShape;
+    const stoneToUse = draft?.stoneType ?? detectedStone;
+
+    const autoSku = draft?.skuManuallyEdited && draft.sku
+      ? draft.sku
+      : isDraftSku
       ? isFreebie
         ? generateGiftSku(usedSkus, {
             isStone: true,
-            stoneType: detectedStone,
-            shapeId: detectedShape,
+            stoneType: stoneToUse,
+            shapeId: shapeToUse,
             customShapes: shapes,
             customStones: stones,
           })
-        : generateSmartSku(detectedStone, usedSkus, detectedShape, shapes, stones)
+        : generateSmartSku(stoneToUse, usedSkus, shapeToUse, shapes, stones)
       : p.sku;
 
     usedSkus.push(autoSku);
 
-    const autoName = buildAutoProductName(detectedStone, detectedShape, isFreebie);
-    const initialName = isDraftAutoName ? autoName : p.name;
+    const autoName = buildAutoProductName(stoneToUse, shapeToUse, isFreebie);
+    const initialName = draft?.name ?? (isDraftAutoName ? autoName : p.name);
     const nameManuallyEdited =
-      !isDraftAutoName && Boolean(p.name && p.name.trim() !== autoName);
+      draft?.nameManuallyEdited ??
+      (!isDraftAutoName && Boolean(p.name && p.name.trim() !== autoName));
 
     return {
       id: p.id,
       originalSku: p.sku,
       thumbnail: p.r2_thumbnail_url || null,
-      selected: true,
+      selected: draft?.selected ?? true,
       isFreebie,
-      lotId: p.lot_id || '',
-      shape: detectedShape,
-      stoneType: detectedStone,
+      lotId: draft?.lotId ?? (p.lot_id || ''),
+      shape: shapeToUse,
+      stoneType: stoneToUse,
       sku: autoSku,
-      skuManuallyEdited: !isDraftSku,
+      skuManuallyEdited: draft?.skuManuallyEdited ?? !isDraftSku,
       name: initialName,
       nameManuallyEdited,
-      weight: p.weight_grams != null ? String(p.weight_grams) : '',
-      dimensions: p.dimensions || '',
-      costPrice: !p.cost_price ? '' : String(p.cost_price),
-      sellingPrice: !p.selling_price ? '' : String(p.selling_price),
-      minPrice: p.min_price != null && p.min_price > 0 ? String(p.min_price) : '',
+      weight: draft?.weight ?? (p.weight_grams != null ? String(p.weight_grams) : ''),
+      dimensions: draft?.dimensions ?? (p.dimensions || ''),
+      costPrice: draft?.costPrice ?? (!p.cost_price ? '' : String(p.cost_price)),
+      sellingPrice: draft?.sellingPrice ?? (!p.selling_price ? '' : String(p.selling_price)),
+      minPrice: draft?.minPrice ?? (p.min_price != null && p.min_price > 0 ? String(p.min_price) : ''),
     };
   });
+
+  return initial;
 }
 
 function recomputeSequentialSkus(
@@ -179,8 +251,23 @@ export default function PrepQuickFillSheet({
   const [batchStoneType, setBatchStoneType] = useState('');
 
   useEffect(() => {
-    setRows(buildInitialRows(prepProducts, allProducts, shapes, stones));
+    setRows(buildInitialRows(prepProducts, allProducts, shapes, stones, true));
   }, [prepProducts, allProducts, shapes, stones]);
+
+  // Auto-save draft changes to localStorage so switching pages never loses unsaved edits
+  useEffect(() => {
+    writeSavedDraftMap(rows);
+  }, [rows]);
+
+  const handleResetDraft = () => {
+    if (!confirm('ต้องการล้างข้อมูลที่กรอกค้างไว้และรีเซ็ตเป็นค่าเริ่มต้นหรือไม่?')) return;
+    try {
+      localStorage.removeItem(LS_PREP_QUICK_FILL_DRAFT);
+    } catch {
+      // ignore
+    }
+    setRows(buildInitialRows(prepProducts, allProducts, shapes, stones, false));
+  };
 
   const selectedRows = useMemo(() => rows.filter((r) => r.selected), [rows]);
 
@@ -345,6 +432,20 @@ export default function PrepQuickFillSheet({
         updatedProducts.push(...results);
       }
 
+      try {
+        const saved = readSavedDraftMap();
+        for (const u of updatedProducts) {
+          delete saved[u.id];
+        }
+        if (Object.keys(saved).length === 0) {
+          localStorage.removeItem(LS_PREP_QUICK_FILL_DRAFT);
+        } else {
+          localStorage.setItem(LS_PREP_QUICK_FILL_DRAFT, JSON.stringify(saved));
+        }
+      } catch {
+        // ignore
+      }
+
       onSaved(updatedProducts);
     } catch (err: any) {
       alert(err?.message || 'เกิดข้อผิดพลาดระหว่างบันทึก');
@@ -379,6 +480,15 @@ export default function PrepQuickFillSheet({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleResetDraft}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 text-xs font-semibold cursor-pointer transition-colors"
+            title="ล้างค่าที่กรอกค้างไว้"
+          >
+            ล้างค่าที่กรอกค้าง
+          </button>
+
           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
             <input
               type="checkbox"
