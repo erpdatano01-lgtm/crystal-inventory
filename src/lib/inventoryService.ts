@@ -439,13 +439,21 @@ function resolveStoneAndShapeCodes(
   const normStone = stoneType.trim().toLowerCase();
   const matchedStone =
     stonesList.find((s) => s.id.trim().toLowerCase() === normStone) ??
-    stonesList.find((s) => s.label.toLowerCase().includes(normStone));
+    stonesList.find((s) => s.code.trim().toLowerCase() === normStone) ??
+    stonesList.find((s) => {
+      const lbl = s.label.trim().toLowerCase();
+      return lbl === normStone || lbl.startsWith(`${normStone} (`);
+    });
   const stoneCode = matchedStone ? matchedStone.code : suggestAbbreviation(stoneType) || 'CRY';
 
   const normShape = shapeId.trim().toLowerCase();
   const matchedShape =
     shapesList.find((sh) => sh.id.trim().toLowerCase() === normShape) ??
-    shapesList.find((sh) => sh.label.toLowerCase().includes(normShape));
+    shapesList.find((sh) => sh.code.trim().toLowerCase() === normShape) ??
+    shapesList.find((sh) => {
+      const lbl = sh.label.trim().toLowerCase();
+      return lbl === normShape || lbl.startsWith(`${normShape} (`);
+    });
   const shapeCode = matchedShape
     ? matchedShape.code
     : suggestAbbreviation(shapeId) || fallbackShapeCode;
