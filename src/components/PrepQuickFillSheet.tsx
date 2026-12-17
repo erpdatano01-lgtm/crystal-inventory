@@ -386,6 +386,10 @@ export default function PrepQuickFillSheet({
       const next = prev.map((r) => {
         if (r.id !== id) return r;
         const updated = { ...r, ...patch };
+        if (recalcSku) {
+          // Changing shape or stone type should regenerate SKU to match the new selection
+          updated.skuManuallyEdited = false;
+        }
         if (
           (patch.shape !== undefined || patch.stoneType !== undefined) &&
           !updated.nameManuallyEdited
@@ -406,6 +410,8 @@ export default function PrepQuickFillSheet({
     if (selectedRows.length === 0) return;
     if (!batchLotId && !batchShape && !batchStoneType) return;
 
+    const shouldRecalcSku = Boolean(batchShape || batchStoneType);
+
     setRows((prev) => {
       const next = prev.map((r) => {
         if (!r.selected) return r;
@@ -421,9 +427,10 @@ export default function PrepQuickFillSheet({
           shape: nextShape,
           stoneType: nextStone,
           name: nextName,
+          skuManuallyEdited: shouldRecalcSku ? false : r.skuManuallyEdited,
         };
       });
-      return recomputeSequentialSkus(next, allProducts, shapes, stones);
+      return shouldRecalcSku ? recomputeSequentialSkus(next, allProducts, shapes, stones) : next;
     });
   };
 
