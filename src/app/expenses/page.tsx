@@ -11,6 +11,7 @@ import {
   createExpenseWithOptionalLot,
   deleteExpense,
   resetTestData,
+  generateNextLotCode,
 } from '@/lib/inventoryService';
 import {
   Expense,
@@ -110,20 +111,8 @@ export default function ExpensesPage() {
   const [lotNotes, setLotNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Auto-generate lot code helper
-  const generateLotCode = () => {
-    const now = new Date();
-    const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const prefix = `LOT-${yyyymm}-`;
-
-    const existingNums = lots
-      .filter((l) => l.lot_code.startsWith(prefix))
-      .map((l) => parseInt(l.lot_code.replace(prefix, ''), 10))
-      .filter((n) => !isNaN(n));
-
-    const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
-    return `${prefix}${String(nextNum).padStart(2, '0')}`;
-  };
+  // Auto-generate sequential lot code helper (continues across months)
+  const generateLotCode = () => generateNextLotCode(lots);
 
   useEffect(() => {
     async function load() {

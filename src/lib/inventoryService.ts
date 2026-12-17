@@ -527,6 +527,30 @@ export function generateGiftSku(
 }
 
 /**
+ * Generate the next sequential Lot code (LOT-YYYYMM-NN) without resetting to 01 on a new month.
+ */
+export function generateNextLotCode(
+  lots: Array<{ lot_code?: string | null }>
+): string {
+  const now = new Date();
+  const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const prefix = `LOT-${yyyymm}-`;
+
+  const existingNums = lots
+    .map((l) => {
+      const code = (l.lot_code || '').trim().toUpperCase();
+      const match = code.match(/^LOT-\d{6}-(\d+)$/);
+      if (match) return parseInt(match[1], 10);
+      const fallback = code.match(/^LOT-.*-(\d+)$/);
+      return fallback ? parseInt(fallback[1], 10) : NaN;
+    })
+    .filter((n) => !Number.isNaN(n));
+
+  const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
+  return `${prefix}${String(nextNum).padStart(2, '0')}`;
+}
+
+/**
  * Build the default product name from stone type, shape, and freebie flag.
  */
 export function buildAutoProductName(

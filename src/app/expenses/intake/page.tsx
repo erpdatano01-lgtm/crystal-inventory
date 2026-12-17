@@ -8,6 +8,7 @@ import {
   fetchStockLots,
   classifyProductWarehouse,
   formatUnitCost,
+  generateNextLotCode,
   type WarehouseCategory,
 } from '@/lib/inventoryService';
 import {
@@ -242,19 +243,12 @@ export default function ReceiptIntakePage() {
     };
   }, []);
 
-  // Suggest next Lot Code when category switches to STOCK_LOT
+  // Suggest next Lot Code when category switches to STOCK_LOT (after lots finished loading)
   useEffect(() => {
-    if (category === 'STOCK_LOT' && !lotCode) {
-      const now = new Date();
-      const prefix = `LOT-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-`;
-      const maxNum = lots
-        .filter((l) => l.lot_code.startsWith(prefix))
-        .map((l) => parseInt(l.lot_code.replace(prefix, ''), 10))
-        .filter((n) => !Number.isNaN(n))
-        .reduce((max, n) => Math.max(max, n), 0);
-      setLotCode(`${prefix}${String(maxNum + 1).padStart(2, '0')}`);
+    if (category === 'STOCK_LOT' && !lotCode && !loadingCatalog) {
+      setLotCode(generateNextLotCode(lots));
     }
-  }, [category, lots, lotCode]);
+  }, [category, lots, lotCode, loadingCatalog]);
 
   // Countable existing products for restock picker (sorted nicely)
   const sortedProducts = useMemo(() => {
