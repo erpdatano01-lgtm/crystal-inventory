@@ -249,6 +249,16 @@ export default function PrepQuickFillSheet({
   const [batchLotId, setBatchLotId] = useState('');
   const [batchShape, setBatchShape] = useState('');
   const [batchStoneType, setBatchStoneType] = useState('');
+  const [zoomedImage, setZoomedImage] = useState<{ url: string; sku: string } | null>(null);
+
+  useEffect(() => {
+    if (!zoomedImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomedImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImage]);
 
   useEffect(() => {
     setRows(buildInitialRows(prepProducts, allProducts, shapes, stones, true));
@@ -596,7 +606,8 @@ export default function PrepQuickFillSheet({
                     className="rounded border-slate-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
                   />
                 </th>
-                <th className="py-2.5 px-2.5 min-w-[165px]">รูป &amp; SKU</th>
+                <th className="py-2.5 px-2.5 min-w-[225px]">รูป &amp; SKU</th>
+                <th className="py-2.5 px-2 min-w-[135px]">Lot</th>
                 <th className="py-2.5 px-2 min-w-[140px]">ทรงหิน</th>
                 <th className="py-2.5 px-2 min-w-[145px]">ชนิดหิน</th>
                 <th className="py-2.5 px-2 min-w-[175px]">ชื่อสินค้า</th>
@@ -629,17 +640,28 @@ export default function PrepQuickFillSheet({
                       />
                     </td>
 
-                    <td className="py-2 px-2.5 align-middle">
-                      <div className="flex items-center gap-2">
+                    <td className="py-2.5 px-2.5 align-middle">
+                      <div className="flex items-center gap-2.5">
                         {row.thumbnail ? (
-                          <img
-                            src={row.thumbnail}
-                            alt=""
-                            className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              row.thumbnail &&
+                              setZoomedImage({ url: row.thumbnail, sku: row.sku })
+                            }
+                            aria-label={`ดูรูปขนาดใหญ่ของ ${row.sku}`}
+                            title="คลิกเพื่อขยายดูรูปใหญ่"
+                            className="w-20 h-20 rounded-xl overflow-hidden border border-slate-200 shrink-0 cursor-zoom-in hover:ring-2 hover:ring-purple-500 transition bg-slate-100"
+                          >
+                            <img
+                              src={row.thumbnail}
+                              alt={`รูปหิน ${row.sku}`}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
                         ) : (
-                          <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
-                            <StoneShapeIcon shape={row.shape} className="w-4 h-4" />
+                          <div className="w-20 h-20 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+                            <StoneShapeIcon shape={row.shape} className="w-6 h-6" />
                           </div>
                         )}
                         <div className="min-w-0 flex-1 space-y-0.5">
@@ -663,6 +685,26 @@ export default function PrepQuickFillSheet({
                           </span>
                         </div>
                       </div>
+                    </td>
+
+                    <td className="py-2 px-2 align-middle">
+                      <select
+                        value={row.lotId}
+                        onChange={(e) => updateRow(row.id, { lotId: e.target.value })}
+                        aria-label={`เลือก Lot ของ ${row.sku}`}
+                        className={`w-full px-2 py-1.5 rounded-lg border text-xs font-medium outline-none focus:bg-white focus:ring-2 focus:ring-purple-500 ${
+                          row.lotId
+                            ? 'bg-purple-50/60 border-purple-200 text-purple-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <option value="">— ไม่ระบุ Lot —</option>
+                        {lots.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.lot_code}
+                          </option>
+                        ))}
+                      </select>
                     </td>
 
                     <td className="py-2 px-2 align-middle">
@@ -809,6 +851,41 @@ export default function PrepQuickFillSheet({
           </table>
         </div>
       </div>
+
+      {zoomedImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`ภาพขนาดใหญ่ ${zoomedImage.sku}`}
+          onClick={() => setZoomedImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-2xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+              <span className="font-mono text-xs font-bold text-slate-800">
+                {zoomedImage.sku}
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomedImage(null)}
+                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200 transition"
+              >
+                ปิด (Esc)
+              </button>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center p-4 max-h-[75vh]">
+              <img
+                src={zoomedImage.url}
+                alt={`รูปหิน ${zoomedImage.sku}`}
+                className="max-w-full max-h-[68vh] object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
