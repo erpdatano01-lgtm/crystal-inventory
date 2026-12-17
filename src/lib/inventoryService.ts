@@ -426,6 +426,33 @@ export async function updateProductStatus(
   return null;
 }
 
+function resolveStoneAndShapeCodes(
+  stoneType: string,
+  shapeId: string,
+  customShapes?: StoneShapeItem[],
+  customStones?: StoneTypeItem[],
+  fallbackShapeCode = 'RAW'
+): { stoneCode: string; shapeCode: string } {
+  const shapesList = customShapes && customShapes.length > 0 ? customShapes : getStoneShapes();
+  const stonesList = customStones && customStones.length > 0 ? customStones : getStoneTypes();
+
+  const normStone = stoneType.trim().toLowerCase();
+  const matchedStone =
+    stonesList.find((s) => s.id.trim().toLowerCase() === normStone) ??
+    stonesList.find((s) => s.label.toLowerCase().includes(normStone));
+  const stoneCode = matchedStone ? matchedStone.code : suggestAbbreviation(stoneType) || 'CRY';
+
+  const normShape = shapeId.trim().toLowerCase();
+  const matchedShape =
+    shapesList.find((sh) => sh.id.trim().toLowerCase() === normShape) ??
+    shapesList.find((sh) => sh.label.toLowerCase().includes(normShape));
+  const shapeCode = matchedShape
+    ? matchedShape.code
+    : suggestAbbreviation(shapeId) || fallbackShapeCode;
+
+  return { stoneCode, shapeCode };
+}
+
 // Smart SKU Generator: [SHAPE_CODE]-[STONE_CODE]-[001] (e.g., SPH-AME-001)
 export function generateSmartSku(
   stoneType: string,
@@ -434,14 +461,13 @@ export function generateSmartSku(
   customShapes?: StoneShapeItem[],
   customStones?: StoneTypeItem[]
 ): string {
-  const shapesList = customShapes && customShapes.length > 0 ? customShapes : getStoneShapes();
-  const stonesList = customStones && customStones.length > 0 ? customStones : getStoneTypes();
-
-  const matchedStone = stonesList.find((s) => s.id === stoneType || s.label.includes(stoneType));
-  const stoneCode = matchedStone ? matchedStone.code : suggestAbbreviation(stoneType) || 'CRY';
-
-  const matchedShape = shapesList.find((sh) => sh.id === shapeId || sh.label.includes(shapeId));
-  const shapeCode = matchedShape ? matchedShape.code : suggestAbbreviation(shapeId) || 'RAW';
+  const { stoneCode, shapeCode } = resolveStoneAndShapeCodes(
+    stoneType,
+    shapeId,
+    customShapes,
+    customStones,
+    'RAW'
+  );
 
   const prefix = `${shapeCode.toUpperCase()}-${stoneCode.toUpperCase()}-`;
   const upperSet = new Set(existingSkus.map((s) => s.trim().toUpperCase()));
@@ -490,15 +516,13 @@ export function generateGiftSku(
 
   let prefix = '';
   if (isStone) {
-    const shapesList = customShapes && customShapes.length > 0 ? customShapes : getStoneShapes();
-    const stonesList = customStones && customStones.length > 0 ? customStones : getStoneTypes();
-
-    const matchedStone = stonesList.find((s) => s.id === stoneType || s.label.includes(stoneType));
-    const stoneCode = matchedStone ? matchedStone.code : suggestAbbreviation(stoneType) || 'CRY';
-
-    const matchedShape = shapesList.find((sh) => sh.id === shapeId || sh.label.includes(shapeId));
-    const shapeCode = matchedShape ? matchedShape.code : suggestAbbreviation(shapeId) || 'TUM';
-
+    const { stoneCode, shapeCode } = resolveStoneAndShapeCodes(
+      stoneType,
+      shapeId,
+      customShapes,
+      customStones,
+      'TUM'
+    );
     prefix = `GIFT-${shapeCode.toUpperCase()}-${stoneCode.toUpperCase()}-`;
   } else {
     const cat = (categoryCode || 'GIFT').toUpperCase().replace(/[^A-Z0-9]/g, '');
