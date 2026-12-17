@@ -640,7 +640,7 @@ export default function PrepQuickFillSheet({
           <option value="">-- ทรงหิน --</option>
           {shapes.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.label}
+              {s.label} [{s.code}]
             </option>
           ))}
         </select>
@@ -653,7 +653,7 @@ export default function PrepQuickFillSheet({
           <option value="">-- ชนิดหิน --</option>
           {stones.map((st) => (
             <option key={st.id} value={st.id}>
-              {st.label}
+              {st.label} [{st.code}]
             </option>
           ))}
         </select>
@@ -841,7 +841,7 @@ export default function PrepQuickFillSheet({
                         >
                           {shapes.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.label}
+                              {s.label} [{s.code}]
                             </option>
                           ))}
                         </select>
@@ -858,7 +858,7 @@ export default function PrepQuickFillSheet({
                       >
                         {stones.map((st) => (
                           <option key={st.id} value={st.id}>
-                            {st.label}
+                            {st.label} [{st.code}]
                           </option>
                         ))}
                       </select>
