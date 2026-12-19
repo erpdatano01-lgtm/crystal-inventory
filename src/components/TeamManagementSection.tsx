@@ -33,7 +33,7 @@ const ROLE_LABELS: Record<ShopRole, { label: string; desc: string; badgeClass: s
 };
 
 export default function TeamManagementSection() {
-  const { shopName, role: myRole, authMode } = useShop();
+  const { shopName, role: myRole, authMode, userEmail } = useShop();
   const [members, setMembers] = useState<ShopMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -264,7 +264,13 @@ export default function TeamManagementSection() {
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {members.map((m) => (
+            {members.map((m) => {
+              const isSelf = Boolean(
+                userEmail &&
+                  m.invited_email &&
+                  m.invited_email.trim().toLowerCase() === userEmail.trim().toLowerCase()
+              );
+              return (
               <div
                 key={m.id}
                 className="px-5 py-3 flex flex-wrap items-center justify-between gap-3"
@@ -272,6 +278,11 @@ export default function TeamManagementSection() {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 truncate">
                     {m.invited_email || m.user_id}
+                    {isSelf && (
+                      <span className="ml-2 text-[11px] font-medium text-purple-600">
+                        (คุณ)
+                      </span>
+                    )}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     เข้าร่วมเมื่อ {new Date(m.created_at).toLocaleDateString('th-TH')}
@@ -279,7 +290,7 @@ export default function TeamManagementSection() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {isOwner ? (
+                  {isOwner && !isSelf ? (
                     <>
                       <select
                         value={m.role}
@@ -311,7 +322,8 @@ export default function TeamManagementSection() {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

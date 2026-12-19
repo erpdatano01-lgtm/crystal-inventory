@@ -163,12 +163,19 @@ export async function PATCH(request: NextRequest) {
 
     const { data: allMembers } = await supabaseAdmin
       .from('shop_members')
-      .select('id, role')
+      .select('id, user_id, role')
       .eq('shop_id', shopId);
 
     const target = (allMembers || []).find((m) => m.id === memberId);
     if (!target) {
       return NextResponse.json({ error: 'ไม่พบสมาชิกในร้านนี้' }, { status: 404 });
+    }
+
+    if (auth.session.ctx.userId && target.user_id === auth.session.ctx.userId) {
+      return NextResponse.json(
+        { error: 'ไม่สามารถเปลี่ยนสิทธิ์ของบัญชีตัวเองได้' },
+        { status: 400 }
+      );
     }
 
     const ownerCount = (allMembers || []).filter((m) => m.role === 'owner').length;
@@ -222,12 +229,19 @@ export async function DELETE(request: NextRequest) {
 
     const { data: allMembers } = await supabaseAdmin
       .from('shop_members')
-      .select('id, role')
+      .select('id, user_id, role')
       .eq('shop_id', shopId);
 
     const target = (allMembers || []).find((m) => m.id === memberId);
     if (!target) {
       return NextResponse.json({ error: 'ไม่พบสมาชิกในร้านนี้' }, { status: 404 });
+    }
+
+    if (auth.session.ctx.userId && target.user_id === auth.session.ctx.userId) {
+      return NextResponse.json(
+        { error: 'ไม่สามารถลบบัญชีตัวเองออกจากร้านได้' },
+        { status: 400 }
+      );
     }
 
     const ownerCount = (allMembers || []).filter((m) => m.role === 'owner').length;
