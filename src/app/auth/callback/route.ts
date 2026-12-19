@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabaseServer';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { ensureDefaultOwnerMembership } from '@/lib/authContext';
+import { isSuperAdminEmail } from '@/lib/shopConstants';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Auto-link vividacrystal@gmail.com to existing Vivida Crystal shop if applicable
-  if (supabaseAdmin) {
+  if (supabaseAdmin && !isSuperAdminEmail(data.user.email)) {
     await ensureDefaultOwnerMembership(data.user.id, data.user.email);
 
     const { data: memberships } = await supabaseAdmin

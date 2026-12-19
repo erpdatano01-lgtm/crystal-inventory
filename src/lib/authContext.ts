@@ -44,8 +44,7 @@ export async function ensureDefaultOwnerMembership(
   userEmail?: string | null
 ): Promise<boolean> {
   if (!supabaseAdmin || !userEmail) return false;
-  const normalized = userEmail.trim().toLowerCase();
-  if (normalized !== DEFAULT_OWNER_EMAIL && !isSuperAdminEmail(normalized)) {
+  if (userEmail.trim().toLowerCase() !== DEFAULT_OWNER_EMAIL) {
     return false;
   }
 

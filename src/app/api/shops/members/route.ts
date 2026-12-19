@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { requireShopSession } from '@/lib/authContext';
+import { isSuperAdminEmail } from '@/lib/shopConstants';
 import { ShopRole } from '@/types';
 import { getErrorMessage } from '@/lib/errorUtils';
 
@@ -29,8 +30,12 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    const visibleMembers = (data || []).filter(
+      (m) => !isSuperAdminEmail(m.invited_email)
+    );
+
     return NextResponse.json({
-      members: data || [],
+      members: visibleMembers,
       currentRole: role,
     });
   } catch (err: unknown) {
