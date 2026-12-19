@@ -103,14 +103,6 @@ export default function Navbar() {
           isSubItem: true,
         },
         {
-          href: '/settings',
-          label: 'ตั้งค่าระบบรับหิน',
-          mobileLabel: 'ตั้งค่า',
-          sublabel: 'ชนิดหิน, รูปทรง, รหัส SKU',
-          icon: Settings,
-          isSubItem: true,
-        },
-        {
           href: '/stone-freebies',
           label: 'คลังหินของแถม',
           mobileLabel: 'หินของแถม',
@@ -330,6 +322,23 @@ export default function Navbar() {
 
         {/* Sidebar Footer Utilities */}
         <div className="p-4 border-t border-zinc-100 space-y-2">
+          {/* Unified Settings Link */}
+          <Link
+            href="/settings"
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl border font-medium text-xs transition ${
+              pathname === '/settings'
+                ? 'bg-zinc-900 text-white border-zinc-900'
+                : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+            }`}
+          >
+            <Settings
+              className={`w-3.5 h-3.5 shrink-0 ${
+                pathname === '/settings' ? 'text-white' : 'text-zinc-500'
+              }`}
+            />
+            <span>Setting</span>
+          </Link>
+
           {/* Google Sheets Sync Button */}
           <button
             type="button"
@@ -526,6 +535,14 @@ export default function Navbar() {
             </nav>
 
             <div className="pt-3 border-t border-slate-100 space-y-2">
+              <Link
+                href="/settings"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-bold"
+              >
+                <Settings className="w-4 h-4" />
+                <span>Setting</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => {
