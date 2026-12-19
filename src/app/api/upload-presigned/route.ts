@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getR2PresignedUploadUrl, isR2Configured, isValidR2Folder } from '@/lib/r2';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,10 @@ const ALLOWED_PRESIGNED_MIME_TYPES = new Set([
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isR2Configured) {
       return NextResponse.json(
         { error: 'Cloudflare R2 is not configured in environment variables' },
@@ -69,7 +74,9 @@ export async function POST(request: NextRequest) {
       fileName,
       folder,
       sku,
-      contentType
+      contentType,
+      3600,
+      shopId
     );
 
     return NextResponse.json({

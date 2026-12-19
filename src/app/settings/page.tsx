@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Navbar from '@/components/Navbar';
+import TeamManagementSection from '@/components/TeamManagementSection';
 import {
   Settings,
   Gem,
@@ -25,6 +26,7 @@ import {
   Usb,
   Loader2,
   Rows2,
+  Users,
 } from 'lucide-react';
 import {
   BarcodeLabelConfig,
@@ -72,7 +74,7 @@ import {
 } from '@/lib/settingsService';
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'shapes' | 'stones' | 'tester' | 'privacy' | 'printer'>('shapes');
+  const [activeTab, setActiveTab] = useState<'shapes' | 'stones' | 'tester' | 'privacy' | 'printer' | 'team'>('shapes');
   const [hideCost, setHideCost] = useState(true);
 
   // Printer & NIIMBOT state (shared via localStorage with BarcodePrintModal)
@@ -803,6 +805,19 @@ export default function SettingsPage() {
             {niimbotConn.connected && (
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="NIIMBOT เชื่อมต่ออยู่" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('team')}
+            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
+              activeTab === 'team'
+                ? 'bg-white text-slate-900 border border-slate-200/80'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+            <span className="truncate">ทีมงาน &amp; สิทธิ์</span>
           </button>
         </div>
 
@@ -1766,6 +1781,8 @@ export default function SettingsPage() {
             </div>
           </div>
         )}
+
+        {activeTab === 'team' && <TeamManagementSection />}
 
         {/* ========================================================= */}
         {/* MODAL: ADD / EDIT SHAPE                                   */}

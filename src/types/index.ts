@@ -1,6 +1,42 @@
 // ====================================================================
-// EXACT DATABASE SCHEMA TYPES (Supabase tables: expenses, stock_lots, products, stock_movements)
+// EXACT DATABASE SCHEMA TYPES (Supabase tables: shops, shop_members, shop_settings, expenses, stock_lots, products, stock_movements)
 // ====================================================================
+
+export type ShopRole = 'owner' | 'admin' | 'packer';
+export type ShopPlan = 'trial' | 'starter' | 'pro' | 'enterprise';
+
+export interface Shop {
+  id: string;
+  name: string;
+  slug: string;
+  logo_url?: string | null;
+  plan: ShopPlan;
+  trial_ends_at?: string | null;
+  subscription_ends_at?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface ShopMember {
+  id: string;
+  shop_id: string;
+  user_id: string;
+  role: ShopRole;
+  invited_email?: string | null;
+  created_at: string;
+}
+
+export interface ShopSettingsRecord {
+  shop_id: string;
+  shapes: unknown[];
+  stones: unknown[];
+  hide_cost: boolean;
+  low_stock_rules: Record<string, number>;
+  barcode_printed: Record<string, unknown>;
+  campaigns: unknown[];
+  updated_at: string;
+}
 
 export type ExpenseCategory =
   | 'STOCK_LOT'

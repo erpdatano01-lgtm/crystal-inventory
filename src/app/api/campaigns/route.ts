@@ -4,6 +4,7 @@ import {
   saveCampaignStore,
   setProductCampaignAssignment,
 } from '@/lib/campaignStore';
+import { requireShopSession } from '@/lib/authContext';
 import { AdCampaign, CampaignColor } from '@/types';
 
 export const runtime = 'nodejs';
@@ -27,7 +28,11 @@ function generateNextCampaignId(existing: AdCampaign[]): string {
 
 export async function GET() {
   try {
-    const store = await loadCampaignStore();
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
+    const store = await loadCampaignStore(shopId);
     return NextResponse.json({
       campaigns: store.campaigns,
       assignments: store.assignments,
@@ -41,8 +46,12 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const body = await request.json();
-    const store = await loadCampaignStore();
+    const store = await loadCampaignStore(shopId);
 
     const newId = body.id?.trim() || generateNextCampaignId(store.campaigns);
     if (store.campaigns.some((c) => c.id === newId)) {
@@ -72,11 +81,14 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const saved = await saveCampaignStore({
-      ...store,
-      campaigns: [...store.campaigns, newCampaign],
-      assignments: nextAssignments,
-    });
+    const saved = await saveCampaignStore(
+      {
+        ...store,
+        campaigns: [...store.campaigns, newCampaign],
+        assignments: nextAssignments,
+      },
+      shopId
+    );
 
     return NextResponse.json({
       success: true,
@@ -92,12 +104,20 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const body = await request.json();
 
     // Case 1: Assign or unassign products to a campaign
     if (Array.isArray(body.assignProductIds)) {
       const targetCampaignId: string | null = body.campaignId || null;
-      const saved = await setProductCampaignAssignment(body.assignProductIds, targetCampaignId);
+      const saved = await setProductCampaignAssignment(
+        body.assignProductIds,
+        targetCampaignId,
+        shopId
+      );
       return NextResponse.json({
         success: true,
         campaigns: saved.campaigns,
@@ -111,7 +131,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Missing campaign id' }, { status: 400 });
     }
 
-    const store = await loadCampaignStore();
+    const store = await loadCampaignStore(shopId);
     const idx = store.campaigns.findIndex((c) => c.id === id);
     if (idx === -1) {
       return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
@@ -137,10 +157,13 @@ export async function PATCH(request: NextRequest) {
     const nextCampaigns = [...store.campaigns];
     nextCampaigns[idx] = updated;
 
-    const saved = await saveCampaignStore({
-      ...store,
-      campaigns: nextCampaigns,
-    });
+    const saved = await saveCampaignStore(
+      {
+        ...store,
+        campaigns: nextCampaigns,
+      },
+      shopId
+    );
 
     return NextResponse.json({
       success: true,
@@ -156,13 +179,17 @@ export async function PATCH(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) {
       return NextResponse.json({ error: 'Missing campaign id' }, { status: 400 });
     }
 
-    const store = await loadCampaignStore();
+    const store = await loadCampaignStore(shopId);
     const nextCampaigns = store.campaigns.filter((c) => c.id !== id);
     const nextAssignments: Record<string, string> = {};
     for (const [pid, cid] of Object.entries(store.assignments)) {
@@ -171,11 +198,14 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    const saved = await saveCampaignStore({
-      ...store,
-      campaigns: nextCampaigns,
-      assignments: nextAssignments,
-    });
+    const saved = await saveCampaignStore(
+      {
+        ...store,
+        campaigns: nextCampaigns,
+        assignments: nextAssignments,
+      },
+      shopId
+    );
 
     return NextResponse.json({
       success: true,

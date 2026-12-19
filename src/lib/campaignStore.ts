@@ -1,9 +1,10 @@
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, bucketName, isR2Configured } from '@/lib/r2';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { DEFAULT_SHOP_ID } from '@/lib/shopConstants';
 import { AdCampaign } from '@/types';
 
-const CAMPAIGNS_KEY = 'config/campaigns.json';
+const LEGACY_CAMPAIGNS_KEY = 'config/campaigns.json';
 
 export interface CampaignStoreData {
   campaigns: AdCampaign[];
@@ -11,9 +12,9 @@ export interface CampaignStoreData {
   updatedAt: string;
 }
 
-let cachedStore: CampaignStoreData | null = null;
+const cachedByShop = new Map<string, CampaignStoreData>();
 
-async function buildInitialCampaignStore(): Promise<CampaignStoreData> {
+async function buildInitialCampaignStore(shopId: string): Promise<CampaignStoreData> {
   const now = new Date().toISOString();
   const initialCampaign: AdCampaign = {
     id: 'ADS-01',
@@ -33,6 +34,7 @@ async function buildInitialCampaignStore(): Promise<CampaignStoreData> {
       const { data: pricedProducts } = await supabaseAdmin
         .from('products')
         .select('id, sku, selling_price')
+        .eq('shop_id', shopId)
         .gt('selling_price', 0);
 
       for (const p of pricedProducts || []) {
@@ -53,62 +55,96 @@ async function buildInitialCampaignStore(): Promise<CampaignStoreData> {
   };
 }
 
-export async function loadCampaignStore(): Promise<CampaignStoreData> {
-  if (cachedStore) {
-    return cachedStore;
+async function loadLegacyR2Campaigns(): Promise<CampaignStoreData | null> {
+  if (!isR2Configured || !r2Client) return null;
+  try {
+    const res = await r2Client.send(
+      new GetObjectCommand({ Bucket: bucketName, Key: LEGACY_CAMPAIGNS_KEY })
+    );
+    const bodyStr = await res.Body?.transformToString();
+    if (!bodyStr) return null;
+    const parsed = JSON.parse(bodyStr);
+    if (Array.isArray(parsed.campaigns)) {
+      return {
+        campaigns: parsed.campaigns,
+        assignments:
+          parsed.assignments && typeof parsed.assignments === 'object'
+            ? parsed.assignments
+            : {},
+        updatedAt: parsed.updatedAt || new Date().toISOString(),
+      };
+    }
+  } catch (err: any) {
+    if (err?.name !== 'NoSuchKey' && err?.$metadata?.httpStatusCode !== 404) {
+      console.warn('Failed to load legacy campaigns from R2:', err?.message);
+    }
   }
+  return null;
+}
 
-  if (isR2Configured && r2Client) {
-    try {
-      const cmd = new GetObjectCommand({
-        Bucket: bucketName,
-        Key: CAMPAIGNS_KEY,
-      });
-      const res = await r2Client.send(cmd);
-      const bodyStr = await res.Body?.transformToString();
-      if (bodyStr) {
-        const parsed = JSON.parse(bodyStr);
-        cachedStore = {
-          campaigns: Array.isArray(parsed.campaigns) ? parsed.campaigns : [],
-          assignments:
-            parsed.assignments && typeof parsed.assignments === 'object'
-              ? parsed.assignments
-              : {},
-          updatedAt: parsed.updatedAt || new Date().toISOString(),
+export async function loadCampaignStore(
+  shopId: string = DEFAULT_SHOP_ID
+): Promise<CampaignStoreData> {
+  const cached = cachedByShop.get(shopId);
+  if (cached) return cached;
+
+  if (isSupabaseAdminConfigured && supabaseAdmin) {
+    const { data } = await supabaseAdmin
+      .from('shop_settings')
+      .select('campaigns, updated_at')
+      .eq('shop_id', shopId)
+      .maybeSingle();
+
+    // Support both { campaigns: [...], assignments: {...} } object and legacy [] array
+    const raw = data?.campaigns;
+    if (raw && !Array.isArray(raw) && typeof raw === 'object') {
+      const obj = raw as { campaigns?: AdCampaign[]; assignments?: Record<string, string> };
+      if (Array.isArray(obj.campaigns) && obj.campaigns.length > 0) {
+        const store: CampaignStoreData = {
+          campaigns: obj.campaigns,
+          assignments: obj.assignments || {},
+          updatedAt: data?.updated_at || new Date().toISOString(),
         };
-        return cachedStore;
+        cachedByShop.set(shopId, store);
+        return store;
       }
-    } catch (err: any) {
-      if (err?.name !== 'NoSuchKey' && err?.$metadata?.httpStatusCode !== 404) {
-        console.warn('Failed to load campaigns from R2:', err?.message);
+    }
+
+    if (shopId === DEFAULT_SHOP_ID) {
+      const legacy = await loadLegacyR2Campaigns();
+      if (legacy) {
+        await saveCampaignStore(legacy, shopId);
+        return legacy;
       }
     }
   }
 
-  // First-time initialization: seed ADS-01 with all priced stones
-  const initial = await buildInitialCampaignStore();
-  await saveCampaignStore(initial);
+  const initial = await buildInitialCampaignStore(shopId);
+  await saveCampaignStore(initial, shopId);
   return initial;
 }
 
-export async function saveCampaignStore(store: CampaignStoreData): Promise<CampaignStoreData> {
+export async function saveCampaignStore(
+  store: CampaignStoreData,
+  shopId: string = DEFAULT_SHOP_ID
+): Promise<CampaignStoreData> {
   const nextStore: CampaignStoreData = {
     campaigns: store.campaigns,
     assignments: store.assignments,
     updatedAt: new Date().toISOString(),
   };
 
-  cachedStore = nextStore;
+  cachedByShop.set(shopId, nextStore);
 
-  if (isR2Configured && r2Client) {
-    await r2Client.send(
-      new PutObjectCommand({
-        Bucket: bucketName,
-        Key: CAMPAIGNS_KEY,
-        Body: JSON.stringify(nextStore, null, 2),
-        ContentType: 'application/json',
-      })
-    );
+  if (isSupabaseAdminConfigured && supabaseAdmin) {
+    await supabaseAdmin.from('shop_settings').upsert({
+      shop_id: shopId,
+      campaigns: {
+        campaigns: nextStore.campaigns,
+        assignments: nextStore.assignments,
+      },
+      updated_at: nextStore.updatedAt,
+    });
   }
 
   return nextStore;
@@ -116,9 +152,10 @@ export async function saveCampaignStore(store: CampaignStoreData): Promise<Campa
 
 export async function setProductCampaignAssignment(
   productIds: string[],
-  campaignId: string | null
+  campaignId: string | null,
+  shopId: string = DEFAULT_SHOP_ID
 ): Promise<CampaignStoreData> {
-  const store = await loadCampaignStore();
+  const store = await loadCampaignStore(shopId);
   const nextAssignments = { ...store.assignments };
 
   for (const pid of productIds) {
@@ -130,8 +167,11 @@ export async function setProductCampaignAssignment(
     }
   }
 
-  return saveCampaignStore({
-    ...store,
-    assignments: nextAssignments,
-  });
+  return saveCampaignStore(
+    {
+      ...store,
+      assignments: nextAssignments,
+    },
+    shopId
+  );
 }

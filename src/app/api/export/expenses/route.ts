@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,14 +24,23 @@ const CATEGORY_THAI: Record<string, string> = {
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return new NextResponse('Forbidden', { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return new NextResponse('Supabase is not configured', { status: 503 });
     }
 
-    // 1. Fetch expenses
+    // 1. Fetch expenses for this shop
     const { data: expenses, error: expErr } = await supabaseAdmin
       .from('expenses')
       .select('*')
+      .eq('shop_id', shopId)
       .order('expense_date', { ascending: false });
 
     if (expErr) {
@@ -40,7 +50,8 @@ export async function GET(request: Request) {
     // 2. Fetch stock lots to match with expense
     const { data: lots } = await supabaseAdmin
       .from('stock_lots')
-      .select('*');
+      .select('*')
+      .eq('shop_id', shopId);
 
     const lotByExpenseId = new Map((lots || []).map((l) => [l.expense_id, l]));
 

@@ -1258,9 +1258,10 @@ function drawNiimbotLabelRegion(
         };
 
         const items: Array<{ lines: string[]; font: string; lineH: number; dividerBefore?: boolean }> = [];
+        const labelStoreName = (config.storeName || 'VIVIDA CRYSTAL').toUpperCase();
         if (config.showStoreName) {
             const f = `900 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-            items.push({ lines: ['VIVIDA CRYSTAL'], font: f, lineH: storeLineH });
+            items.push({ lines: [labelStoreName], font: f, lineH: storeLineH });
         }
         if (config.showStoneName && displayName) {
             const f = `800 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -1329,7 +1330,7 @@ function drawNiimbotLabelRegion(
     // Optional: Store Name (only if explicitly checked by user, placed above stone name)
     if (config.showStoreName) {
         ctx.font = `900 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.fillText('VIVIDA CRYSTAL', widthDots / 2, textY, innerW);
+        ctx.fillText((config.storeName || 'VIVIDA CRYSTAL').toUpperCase(), widthDots / 2, textY, innerW);
         textY += storeLineH;
     }
 

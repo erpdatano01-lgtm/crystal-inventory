@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,10 @@ export const revalidate = 0;
 // GET all stock lots
 export async function GET() {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -16,6 +21,7 @@ export async function GET() {
     const { data, error } = await supabaseAdmin
       .from('stock_lots')
       .select('*')
+      .eq('shop_id', shopId)
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -31,6 +37,10 @@ export async function GET() {
 // POST: create a new stock lot
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -41,6 +51,7 @@ export async function POST(request: NextRequest) {
     }
 
     const payload = {
+      shop_id: shopId,
       lot_code: body.lot_code,
       expense_id: body.expense_id || null,
       total_cost: body.total_cost ?? 0,
@@ -69,6 +80,10 @@ export async function POST(request: NextRequest) {
 // PATCH: edit a stock lot
 export async function PATCH(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -99,6 +114,7 @@ export async function PATCH(request: NextRequest) {
       .from('stock_lots')
       .update(updatePayload)
       .eq('id', id)
+      .eq('shop_id', shopId)
       .select()
       .single();
 
@@ -115,6 +131,10 @@ export async function PATCH(request: NextRequest) {
 // DELETE: delete a stock lot
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -125,11 +145,12 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Missing lot ID' }, { status: 400 });
     }
 
-    // Unlink products that have this lot_id first
+    // Unlink products that have this lot_id first (scoped to shop)
     const { error: unlinkError } = await supabaseAdmin
       .from('products')
       .update({ lot_id: null })
-      .eq('lot_id', id);
+      .eq('lot_id', id)
+      .eq('shop_id', shopId);
 
     if (unlinkError) {
       return NextResponse.json({ error: unlinkError.message }, { status: 500 });
@@ -138,7 +159,8 @@ export async function DELETE(request: NextRequest) {
     const { error } = await supabaseAdmin
       .from('stock_lots')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('shop_id', shopId);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });

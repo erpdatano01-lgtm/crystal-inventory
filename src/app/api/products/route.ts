@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { loadCampaignStore, setProductCampaignAssignment } from '@/lib/campaignStore';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 import { Product, ProductStatus } from '@/types';
 
 export const runtime = 'nodejs';
@@ -11,13 +12,28 @@ export const revalidate = 0;
 // GET all products
 export async function GET() {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role === 'packer') {
+      return NextResponse.json(
+        { error: 'สิทธิ์คนแพ็คของไม่สามารถเพิ่มสินค้าใหม่ได้' },
+        { status: 403 }
+      );
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
     }
 
     const [{ data, error }, campaignStore] = await Promise.all([
-      supabaseAdmin.from('products').select('*').order('created_at', { ascending: false }),
-      loadCampaignStore().catch(() => ({ campaigns: [], assignments: {} as Record<string, string> })),
+      supabaseAdmin
+        .from('products')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false }),
+      loadCampaignStore(shopId).catch(() => ({ campaigns: [], assignments: {} as Record<string, string> })),
     ]);
 
     if (error) {
@@ -26,6 +42,7 @@ export async function GET() {
 
     const normalized = (data || []).map((p: Record<string, unknown>) => ({
       ...p,
+      cost_price: auth.session.role === 'owner' ? p.cost_price : 0,
       is_freebie: Boolean(typeof p.sku === 'string' && p.sku.startsWith('GIFT')),
       campaign_tag: typeof p.id === 'string' ? campaignStore.assignments[p.id] || null : null,
     }));
@@ -39,6 +56,17 @@ export async function GET() {
 // POST: create product + initial stock movement
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role === 'packer') {
+      return NextResponse.json(
+        { error: 'สิทธิ์คนแพ็คของไม่สามารถเพิ่มสินค้าใหม่ได้' },
+        { status: 403 }
+      );
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -49,10 +77,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'กรุณาระบุรหัส SKU' }, { status: 400 });
     }
 
-    // Check duplicate SKU (case-insensitive)
+    // Check duplicate SKU within this shop (case-insensitive)
     const { data: existingSkuRows } = await supabaseAdmin
       .from('products')
       .select('id, sku, name')
+      .eq('shop_id', shopId)
       .ilike('sku', cleanSku)
       .limit(1);
 
@@ -68,6 +97,7 @@ export async function POST(request: NextRequest) {
     const isFreebie = cleanSku.startsWith('GIFT');
 
     const productPayload: any = {
+      shop_id: shopId,
       sku: cleanSku,
       lot_id: body.lot_id || null,
       name: body.name,
@@ -122,6 +152,7 @@ export async function POST(request: NextRequest) {
 
     // 2. Insert initial stock movement
     const movementPayload = {
+      shop_id: shopId,
       product_id: product.id,
       change_qty: product.qty_on_hand,
       reason: 'INITIAL_STOCK',
@@ -146,6 +177,17 @@ export async function POST(request: NextRequest) {
 // PATCH: update product status OR full product fields (edit form)
 export async function PATCH(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role === 'packer') {
+      return NextResponse.json(
+        { error: 'สิทธิ์คนแพ็คของไม่สามารถเพิ่มสินค้าใหม่ได้' },
+        { status: 403 }
+      );
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -161,6 +203,7 @@ export async function PATCH(request: NextRequest) {
         const { data: dupRows } = await supabaseAdmin
           .from('products')
           .select('id, sku, name')
+          .eq('shop_id', shopId)
           .ilike('sku', cleanSku)
           .neq('id', idFromQuery)
           .limit(1);
@@ -192,6 +235,7 @@ export async function PATCH(request: NextRequest) {
         .from('products')
         .update(updatePayload)
         .eq('id', idFromQuery)
+        .eq('shop_id', shopId)
         .select()
         .single();
 
@@ -201,6 +245,7 @@ export async function PATCH(request: NextRequest) {
           .from('products')
           .update(updatePayload)
           .eq('id', idFromQuery)
+          .eq('shop_id', shopId)
           .select()
           .single();
         updated = retryRes.data;
@@ -215,11 +260,12 @@ export async function PATCH(request: NextRequest) {
       if ('campaign_tag' in body) {
         const updatedStore = await setProductCampaignAssignment(
           [idFromQuery],
-          body.campaign_tag || null
+          body.campaign_tag || null,
+          shopId
         );
         resolvedCampaignTag = updatedStore.assignments[idFromQuery] || null;
       } else {
-        const currentStore = await loadCampaignStore().catch(() => ({
+        const currentStore = await loadCampaignStore(shopId).catch(() => ({
           assignments: {} as Record<string, string>,
         }));
         resolvedCampaignTag = currentStore.assignments[idFromQuery] || null;
@@ -243,6 +289,7 @@ export async function PATCH(request: NextRequest) {
       .from('products')
       .select('*')
       .eq('id', id)
+      .eq('shop_id', shopId)
       .single();
 
     if (getErr || !current) {
@@ -260,6 +307,7 @@ export async function PATCH(request: NextRequest) {
         updated_at: new Date().toISOString(),
       })
       .eq('id', id)
+      .eq('shop_id', shopId)
       .select()
       .single();
 
@@ -271,6 +319,7 @@ export async function PATCH(request: NextRequest) {
     if (isSold) {
       await supabaseAdmin.from('stock_movements').insert([
         {
+          shop_id: shopId,
           product_id: id,
           change_qty: -1,
           reason: 'SOLD',
@@ -289,6 +338,17 @@ export async function PATCH(request: NextRequest) {
 // DELETE: delete product by id
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return NextResponse.json(
+        { error: 'เฉพาะเจ้าของร้านเท่านั้นที่ลบสินค้าได้' },
+        { status: 403 }
+      );
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -300,17 +360,19 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Missing product ID' }, { status: 400 });
     }
 
-    // 1. Delete associated stock_movements first
+    // 1. Delete associated stock_movements first (scoped to shop)
     await supabaseAdmin
       .from('stock_movements')
       .delete()
-      .eq('product_id', id);
+      .eq('product_id', id)
+      .eq('shop_id', shopId);
 
-    // 2. Delete product
+    // 2. Delete product (scoped to shop)
     const { error } = await supabaseAdmin
       .from('products')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('shop_id', shopId);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });

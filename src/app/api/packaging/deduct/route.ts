@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,10 @@ interface DeductPackagingItem {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -43,6 +48,7 @@ export async function POST(request: NextRequest) {
         .from('products')
         .select('id, sku, name, qty_on_hand, cost_price')
         .eq('id', item.productId)
+        .eq('shop_id', shopId)
         .single();
 
       if (fetchErr || !cur) {
@@ -63,10 +69,12 @@ export async function POST(request: NextRequest) {
           status: nextStatus,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', cur.id);
+        .eq('id', cur.id)
+        .eq('shop_id', shopId);
 
       await supabaseAdmin.from('stock_movements').insert([
         {
+          shop_id: shopId,
           product_id: cur.id,
           change_qty: -qtyUsed,
           reason: 'CRAFT_USE',

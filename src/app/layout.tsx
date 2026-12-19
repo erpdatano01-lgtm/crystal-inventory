@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { ShopProvider } from '@/components/ShopProvider';
 
 export const metadata: Metadata = {
-  title: 'Vivida Crystal | ระบบบริหารจัดการสต็อกหินและบัญชี',
-  description: 'ระบบจัดการสต็อกร้านหินมงคล คริสตัล แร่ธรรมชาติ Vivida Crystal บันทึกค่าใช้จ่าย เปิดบิลขาย และพิมพ์ใบเสร็จ',
+  title: 'Crystal Inventory | ระบบบริหารจัดการสต็อกหินและบัญชี',
+  description: 'ระบบจัดการสต็อกร้านหินมงคล คริสตัล แร่ธรรมชาติ บันทึกค่าใช้จ่าย เปิดบิลขาย และพิมพ์ป้ายบาร์โค้ด/QR',
 };
 
 export const viewport: Viewport = {
@@ -22,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="th">
       <body className="bg-slate-50 text-slate-900 antialiased selection:bg-purple-200 selection:text-purple-900">
-        {children}
+        <ShopProvider>{children}</ShopProvider>
       </body>
     </html>
   );

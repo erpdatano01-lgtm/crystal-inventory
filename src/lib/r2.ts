@@ -42,14 +42,21 @@ export const r2Client = isR2Configured
     })
   : null;
 
-function buildR2Key(fileName: string, folder: R2Folder, sku?: string): string {
+function buildR2Key(
+  fileName: string,
+  folder: R2Folder,
+  sku?: string,
+  shopId?: string
+): string {
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || `file_${Date.now()}`;
   const today = new Date().toISOString().slice(0, 7);
+  const safeShop = shopId ? shopId.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+  const shopPrefix = safeShop ? `shops/${safeShop}/` : '';
   if (folder === 'receipts') {
-    return `receipts/${today}/${safeName}`;
+    return `${shopPrefix}receipts/${today}/${safeName}`;
   }
   const subFolder = sku ? sku.replace(/[^a-zA-Z0-9_-]/g, '_') : today;
-  return `${folder}/${subFolder}/${safeName}`;
+  return `${shopPrefix}${folder}/${subFolder}/${safeName}`;
 }
 
 function getBasePublicUrl(): string {
@@ -69,13 +76,14 @@ export async function uploadToR2(
   fileName: string,
   folder: R2Folder = 'products',
   sku?: string,
-  contentType: string = 'image/webp'
+  contentType: string = 'image/webp',
+  shopId?: string
 ): Promise<string> {
   if (!r2Client) {
     throw new Error('Cloudflare R2 is not configured.');
   }
 
-  const key = buildR2Key(fileName, folder, sku);
+  const key = buildR2Key(fileName, folder, sku, shopId);
   const command = new PutObjectCommand({
     Bucket: bucketName,
     Key: key,
@@ -96,13 +104,14 @@ export async function getR2PresignedUploadUrl(
   folder: R2Folder = 'products',
   sku?: string,
   contentType: string = 'image/webp',
-  expiresIn = 3600
+  expiresIn = 3600,
+  shopId?: string
 ): Promise<{ uploadUrl: string; publicFileUrl: string; key: string }> {
   if (!r2Client) {
     throw new Error('Cloudflare R2 is not configured.');
   }
 
-  const key = buildR2Key(fileName, folder, sku);
+  const key = buildR2Key(fileName, folder, sku, shopId);
   const command = new PutObjectCommand({
     Bucket: bucketName,
     Key: key,

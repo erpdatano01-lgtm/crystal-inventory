@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,14 +31,23 @@ const ITEM_TYPE_THAI: Record<string, string> = {
 
 export async function GET(request: Request) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return new NextResponse('Forbidden', { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return new NextResponse('Supabase is not configured', { status: 503 });
     }
 
-    // 1. Fetch products
+    // 1. Fetch products for this shop
     const { data: products, error: prodErr } = await supabaseAdmin
       .from('products')
       .select('*')
+      .eq('shop_id', shopId)
       .order('created_at', { ascending: false });
 
     if (prodErr) {
@@ -47,7 +57,8 @@ export async function GET(request: Request) {
     // 2. Fetch lots to map lot_code
     const { data: lots } = await supabaseAdmin
       .from('stock_lots')
-      .select('id, lot_code, lot_name, total_cost, total_weight_grams');
+      .select('id, lot_code, lot_name, total_cost, total_weight_grams')
+      .eq('shop_id', shopId);
 
     const lotMap = new Map((lots || []).map((l) => [l.id, l]));
 

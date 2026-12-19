@@ -133,6 +133,7 @@ export type NiimbotPaperType = 1 | 2 | 3; // 1 = Gap, 2 = Black Mark, 3 = Contin
 export type StickerBackgroundType = 'white' | 'transparent';
 
 export interface BarcodeLabelConfig {
+  storeName?: string;
   codeFormat?: CodeFormatType;
   printerProfile: PrinterModelProfile;
   paperType: NiimbotPaperType;

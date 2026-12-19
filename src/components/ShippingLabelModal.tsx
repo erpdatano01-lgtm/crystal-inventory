@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { Order, SALES_CHANNELS_CONFIG } from '@/types';
 import { encodeCode128B, generateBarcodeSvgString } from '@/lib/barcodeGenerator';
+import { useShop } from '@/components/ShopProvider';
 import {
   Printer,
   X,
@@ -36,6 +37,9 @@ export default function ShippingLabelModal({
   onClose,
   onSwitchToReceipt,
 }: ShippingLabelModalProps) {
+  const { shopName } = useShop();
+  const displayStoreName = shopName || 'Vivida Crystal';
+  const upperStoreName = displayStoreName.toUpperCase();
   const [labelFormat, setLabelFormat] = useState<LabelFormat>('100x150');
   const [qrMode, setQrMode] = useState<QrPayloadMode>('order_no');
   const [senderPhone, setSenderPhone] = useState('08x-xxx-xxxx');
@@ -156,7 +160,7 @@ export default function ShippingLabelModal({
         // Header
         ctx.fillStyle = '#0f172a';
         ctx.font = '900 34px system-ui, -apple-system, sans-serif';
-        ctx.fillText('VIVIDA CRYSTAL', 44, 78);
+        ctx.fillText(upperStoreName, 44, 78);
         ctx.font = '600 20px system-ui, -apple-system, sans-serif';
         ctx.fillStyle = '#475569';
         ctx.fillText(`Packing & Shipping • ${order.order_date}`, 44, 110);
@@ -270,7 +274,7 @@ export default function ShippingLabelModal({
       } else if (labelFormat === '50x50') {
         ctx.fillStyle = '#0f172a';
         ctx.font = '900 26px system-ui, -apple-system, sans-serif';
-        ctx.fillText('VIVIDA CRYSTAL', 36, 62);
+        ctx.fillText(upperStoreName, 36, 62);
         ctx.textAlign = 'right';
         ctx.font = '700 20px system-ui, -apple-system, sans-serif';
         ctx.fillStyle = '#475569';
@@ -316,7 +320,7 @@ export default function ShippingLabelModal({
         // 50x30 mini
         ctx.fillStyle = '#0f172a';
         ctx.font = '900 24px system-ui, -apple-system, sans-serif';
-        ctx.fillText('VIVIDA CRYSTAL', 32, 56);
+        ctx.fillText(upperStoreName, 32, 56);
         ctx.textAlign = 'right';
         ctx.fillStyle = '#6b21a8';
         ctx.font = '900 24px monospace';
@@ -402,7 +406,7 @@ export default function ShippingLabelModal({
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0f172a; padding-bottom:2mm;">
               <div>
-                <div style="font-size:14px; font-weight:900; letter-spacing:-0.3px;">💎 VIVIDA CRYSTAL</div>
+                <div style="font-size:14px; font-weight:900; letter-spacing:-0.3px;">💎 ${upperStoreName}</div>
                 <div style="font-size:9px; color:#475569;">ผู้ส่ง: ร้านหินมงคล Vivida Crystal (${senderPhone})</div>
               </div>
               <div style="text-align:right;">
@@ -484,7 +488,7 @@ export default function ShippingLabelModal({
       bodyHtml = `
         <div style="width:50mm; height:50mm; box-sizing:border-box; padding:2.5mm; display:flex; flex-direction:column; justify-content:space-between; font-family:'Inter','Noto Sans Thai',sans-serif; color:#000; background:#fff;">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1.5px solid #000; padding-bottom:1mm;">
-            <span style="font-size:9px; font-weight:900;">💎 VIVIDA CRYSTAL</span>
+            <span style="font-size:9px; font-weight:900;">💎 ${upperStoreName}</span>
             <span style="font-size:7.5px; font-weight:800;">${order.order_date}</span>
           </div>
 
@@ -519,7 +523,7 @@ export default function ShippingLabelModal({
       bodyHtml = `
         <div style="width:50mm; height:30mm; box-sizing:border-box; padding:1.8mm 2.2mm; display:flex; flex-direction:column; justify-content:space-between; font-family:'Inter','Noto Sans Thai',sans-serif; color:#000; background:#fff;">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #000; padding-bottom:0.6mm;">
-            <span style="font-size:8px; font-weight:900;">VIVIDA CRYSTAL</span>
+            <span style="font-size:8px; font-weight:900;">${upperStoreName}</span>
             <span style="font-family:monospace; font-size:8.5px; font-weight:900;">${order.order_no}</span>
           </div>
 
@@ -723,10 +727,10 @@ export default function ShippingLabelModal({
                   </div>
                   <div>
                     <h4 className="font-black text-base tracking-tight leading-none">
-                      VIVIDA CRYSTAL
+                      {upperStoreName}
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      ผู้ส่ง: ร้านหินมงคล Vivida Crystal
+                      ผู้ส่ง: {displayStoreName}
                     </p>
                   </div>
                 </div>
@@ -897,7 +901,7 @@ export default function ShippingLabelModal({
           {labelFormat === '50x50' && (
             <div className="w-[280px] h-[280px] bg-white rounded-2xl shadow-xl border-2 border-slate-900 p-4 flex flex-col justify-between text-slate-900">
               <div className="flex items-center justify-between border-b-2 border-slate-900 pb-1.5">
-                <span className="font-black text-xs">💎 VIVIDA CRYSTAL</span>
+                <span className="font-black text-xs">💎 {upperStoreName}</span>
                 <span className="text-[10px] font-bold text-slate-500">{order.order_date}</span>
               </div>
 
@@ -945,7 +949,7 @@ export default function ShippingLabelModal({
           {labelFormat === '50x30' && (
             <div className="w-[300px] h-[180px] bg-white rounded-2xl shadow-xl border-2 border-slate-900 p-3.5 flex flex-col justify-between text-slate-900">
               <div className="flex items-center justify-between border-b border-slate-900 pb-1">
-                <span className="font-black text-[11px]">💎 VIVIDA CRYSTAL</span>
+                <span className="font-black text-[11px]">💎 {upperStoreName}</span>
                 <span className="font-mono font-black text-xs text-purple-800">
                   {order.order_no}
                 </span>

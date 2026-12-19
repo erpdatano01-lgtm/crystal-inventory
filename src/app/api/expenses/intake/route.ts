@@ -6,6 +6,7 @@ import {
   round2,
 } from '@/lib/receiptIntake';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,14 @@ export const revalidate = 0;
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้น' }, { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json(
         { error: 'Supabase admin not configured' },
@@ -56,11 +65,12 @@ export async function POST(request: NextRequest) {
       seenSkus.add(upperSku);
     }
 
-    // 1b. Check duplicate SKUs against existing DB products
+    // 1b. Check duplicate SKUs against existing DB products in this shop
     if (createItems.length > 0) {
       const { data: existingProducts, error: skuCheckErr } = await supabaseAdmin
         .from('products')
-        .select('id, sku, name');
+        .select('id, sku, name')
+        .eq('shop_id', shopId);
 
       if (skuCheckErr) {
         return NextResponse.json({ error: skuCheckErr.message }, { status: 500 });
@@ -98,6 +108,7 @@ export async function POST(request: NextRequest) {
       const { data: foundTargets, error: targetErr } = await supabaseAdmin
         .from('products')
         .select('id, sku, name, qty_on_hand, cost_price, status')
+        .eq('shop_id', shopId)
         .in('id', targetIds);
 
       if (targetErr) {
@@ -137,6 +148,7 @@ export async function POST(request: NextRequest) {
       .join(' | ') || null;
 
     const expensePayload = {
+      shop_id: shopId,
       expense_date: expense.expense_date,
       category: expense.category,
       title: expense.title,
@@ -199,6 +211,7 @@ export async function POST(request: NextRequest) {
         .from('stock_lots')
         .insert([
           {
+            shop_id: shopId,
             lot_code: createLot.lot_code,
             expense_id: savedExpense.id,
             total_cost: round2(expense.total_amount),
@@ -244,6 +257,7 @@ export async function POST(request: NextRequest) {
         .join(' | ');
 
       const productPayload: Record<string, unknown> = {
+        shop_id: shopId,
         sku: cleanSku,
         lot_id: savedLot ? savedLot.id : null,
         name: item.name.trim(),
@@ -310,6 +324,7 @@ export async function POST(request: NextRequest) {
 
         const { error: movErr } = await supabaseAdmin.from('stock_movements').insert([
           {
+            shop_id: shopId,
             product_id: insertedProduct.id,
             change_qty: totalPieces,
             reason: 'INITIAL_STOCK',
@@ -362,7 +377,8 @@ export async function POST(request: NextRequest) {
           status: nextStatus,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', target.id);
+        .eq('id', target.id)
+        .eq('shop_id', shopId);
 
       if (updErr) {
         warnings.push(`เติมสต็อก "${target.sku}" ไม่สำเร็จ: ${updErr.message}`);
@@ -376,6 +392,7 @@ export async function POST(request: NextRequest) {
 
       await supabaseAdmin.from('stock_movements').insert([
         {
+          shop_id: shopId,
           product_id: target.id,
           change_qty: addedPieces,
           reason: 'INITIAL_STOCK',

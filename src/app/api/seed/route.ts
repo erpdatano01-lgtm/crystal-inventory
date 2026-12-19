@@ -1,9 +1,18 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 
 export async function POST() {
+  const auth = await requireShopSession();
+  if (auth.errorResponse) return auth.errorResponse;
+  const { shopId, role } = auth.session;
+
+  if (role !== 'owner') {
+    return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้น' }, { status: 403 });
+  }
+
   if (!isSupabaseAdminConfigured || !supabaseAdmin) {
     return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
   }
@@ -14,6 +23,7 @@ export async function POST() {
       .from('expenses')
       .insert([
         {
+          shop_id: shopId,
           expense_date: '2026-10-25',
           category: 'STOCK_LOT',
           title: 'นำเข้าก้อนแร่และผลึกหินล็อตเปิดร้าน (บราซิล & อุรุกวัย)',
@@ -36,6 +46,7 @@ export async function POST() {
       .from('stock_lots')
       .insert([
         {
+          shop_id: shopId,
           lot_code: 'LOT-202611-01',
           expense_id: exp.id,
           total_cost: 32000.0,

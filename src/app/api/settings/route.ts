@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, bucketName, isR2Configured } from '@/lib/r2';
+import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
+import { DEFAULT_SHOP_ID } from '@/lib/shopConstants';
 import {
   DEFAULT_STONE_SHAPES,
   DEFAULT_STONE_TYPES,
@@ -13,16 +16,17 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const SETTINGS_KEY = 'config/settings.json';
+const LEGACY_SETTINGS_KEY = 'config/settings.json';
 
-// In-memory cache for ultra-fast server responses
-let cachedSettings: {
+interface CachedShopSettings {
   shapes: StoneShapeItem[];
   stones: StoneTypeItem[];
   hideCost: boolean;
   lowStockRules: Record<string, number>;
   updatedAt: string;
-} | null = null;
+}
+
+const cachedByShop = new Map<string, CachedShopSettings>();
 
 function sanitizeLowStockRules(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -81,6 +85,95 @@ function sanitizeStones(stones: StoneTypeItem[]): StoneTypeItem[] {
   });
 }
 
+async function loadLegacyR2Settings(): Promise<CachedShopSettings | null> {
+  if (!isR2Configured || !r2Client) return null;
+  try {
+    const res = await r2Client.send(
+      new GetObjectCommand({ Bucket: bucketName, Key: LEGACY_SETTINGS_KEY })
+    );
+    if (!res.Body) return null;
+    const parsed = JSON.parse(await res.Body.transformToString());
+    return {
+      shapes:
+        Array.isArray(parsed.shapes) && parsed.shapes.length > 0
+          ? sortAlphabetically(sanitizeShapes(parsed.shapes as StoneShapeItem[]))
+          : sortAlphabetically(DEFAULT_STONE_SHAPES),
+      stones:
+        Array.isArray(parsed.stones) && parsed.stones.length > 0
+          ? sortAlphabetically(sanitizeStones(parsed.stones as StoneTypeItem[]))
+          : sortAlphabetically(DEFAULT_STONE_TYPES),
+      hideCost: typeof parsed.hideCost === 'boolean' ? parsed.hideCost : true,
+      lowStockRules: sanitizeLowStockRules(parsed.lowStockRules),
+      updatedAt: parsed.updatedAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadShopSettings(shopId: string): Promise<{ settings: CachedShopSettings; source: string }> {
+  const cached = cachedByShop.get(shopId);
+  if (cached) return { settings: cached, source: 'memory' };
+
+  if (isSupabaseAdminConfigured && supabaseAdmin) {
+    const { data } = await supabaseAdmin
+      .from('shop_settings')
+      .select('shapes, stones, hide_cost, low_stock_rules, updated_at')
+      .eq('shop_id', shopId)
+      .maybeSingle();
+
+    const hasDbData =
+      data &&
+      ((Array.isArray(data.shapes) && data.shapes.length > 0) ||
+        (Array.isArray(data.stones) && data.stones.length > 0));
+
+    if (hasDbData && data) {
+      const resolved: CachedShopSettings = {
+        shapes:
+          Array.isArray(data.shapes) && data.shapes.length > 0
+            ? sortAlphabetically(sanitizeShapes(data.shapes as StoneShapeItem[]))
+            : sortAlphabetically(DEFAULT_STONE_SHAPES),
+        stones:
+          Array.isArray(data.stones) && data.stones.length > 0
+            ? sortAlphabetically(sanitizeStones(data.stones as StoneTypeItem[]))
+            : sortAlphabetically(DEFAULT_STONE_TYPES),
+        hideCost: typeof data.hide_cost === 'boolean' ? data.hide_cost : false,
+        lowStockRules: sanitizeLowStockRules(data.low_stock_rules),
+        updatedAt: data.updated_at || new Date().toISOString(),
+      };
+      cachedByShop.set(shopId, resolved);
+      return { settings: resolved, source: 'supabase' };
+    }
+
+    // One-time migration from legacy R2 config/settings.json for Vivida Crystal
+    if (shopId === DEFAULT_SHOP_ID) {
+      const legacy = await loadLegacyR2Settings();
+      if (legacy) {
+        await supabaseAdmin.from('shop_settings').upsert({
+          shop_id: shopId,
+          shapes: legacy.shapes,
+          stones: legacy.stones,
+          hide_cost: legacy.hideCost,
+          low_stock_rules: legacy.lowStockRules,
+          updated_at: legacy.updatedAt,
+        });
+        cachedByShop.set(shopId, legacy);
+        return { settings: legacy, source: 'r2-migrated' };
+      }
+    }
+  }
+
+  const defaults: CachedShopSettings = {
+    shapes: sortAlphabetically(DEFAULT_STONE_SHAPES),
+    stones: sortAlphabetically(DEFAULT_STONE_TYPES),
+    hideCost: false,
+    lowStockRules: {},
+    updatedAt: new Date().toISOString(),
+  };
+  cachedByShop.set(shopId, defaults);
+  return { settings: defaults, source: 'defaults' };
+}
+
 export async function GET() {
   const headers = {
     'Content-Type': 'application/json',
@@ -90,72 +183,16 @@ export async function GET() {
   };
 
   try {
-    if (isR2Configured && r2Client) {
-      try {
-        const cmd = new GetObjectCommand({
-          Bucket: bucketName,
-          Key: SETTINGS_KEY,
-        });
-        const res = await r2Client.send(cmd);
-        if (res.Body) {
-          const raw = await res.Body.transformToString();
-          const parsed = JSON.parse(raw);
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
 
-          const shapes = Array.isArray(parsed.shapes) && parsed.shapes.length > 0
-            ? sortAlphabetically(sanitizeShapes(parsed.shapes as StoneShapeItem[]))
-            : sortAlphabetically(DEFAULT_STONE_SHAPES);
-
-          const stones = Array.isArray(parsed.stones) && parsed.stones.length > 0
-            ? sortAlphabetically(sanitizeStones(parsed.stones as StoneTypeItem[]))
-            : sortAlphabetically(DEFAULT_STONE_TYPES);
-
-          const hideCost = typeof parsed.hideCost === 'boolean' ? parsed.hideCost : true;
-          const lowStockRules = sanitizeLowStockRules(parsed.lowStockRules);
-          const updatedAt = parsed.updatedAt || new Date().toISOString();
-
-          cachedSettings = { shapes, stones, hideCost, lowStockRules, updatedAt };
-
-          return NextResponse.json(
-            {
-              success: true,
-              source: 'r2',
-              shapes,
-              stones,
-              hideCost,
-              lowStockRules,
-              updatedAt,
-            },
-            { headers }
-          );
-        }
-      } catch (err: unknown) {
-        const isNotFound =
-          err && typeof err === 'object' && ('name' in err || 'Code' in err)
-            ? (err as { name?: string; Code?: string }).name === 'NoSuchKey' ||
-              (err as { name?: string; Code?: string }).Code === 'NoSuchKey'
-            : false;
-
-        if (!isNotFound) {
-          console.warn('R2 GetObject error, falling back to cache/defaults:', err);
-        }
-      }
-    }
-
-    // Fallback: return cached or defaults
-    const shapes = cachedSettings?.shapes || sortAlphabetically(DEFAULT_STONE_SHAPES);
-    const stones = cachedSettings?.stones || sortAlphabetically(DEFAULT_STONE_TYPES);
-    const hideCost = cachedSettings ? cachedSettings.hideCost : true;
-    const lowStockRules = cachedSettings?.lowStockRules || {};
-
+    const { settings, source } = await loadShopSettings(shopId);
     return NextResponse.json(
       {
         success: true,
-        source: cachedSettings ? 'memory' : 'defaults',
-        shapes,
-        stones,
-        hideCost,
-        lowStockRules,
-        updatedAt: cachedSettings?.updatedAt || new Date().toISOString(),
+        source,
+        ...settings,
       },
       { headers }
     );
@@ -167,7 +204,7 @@ export async function GET() {
         source: 'error-fallback',
         shapes: sortAlphabetically(DEFAULT_STONE_SHAPES),
         stones: sortAlphabetically(DEFAULT_STONE_TYPES),
-        hideCost: true,
+        hideCost: false,
         lowStockRules: {},
       },
       { status: 200, headers }
@@ -177,25 +214,33 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const body = await request.json();
     const { shapes, stones, hideCost, lowStockRules } = body;
 
-    const cleanShapes = Array.isArray(shapes) && shapes.length > 0
-      ? sortAlphabetically(sanitizeShapes(shapes as StoneShapeItem[]))
-      : sortAlphabetically(DEFAULT_STONE_SHAPES);
+    const { settings: existing } = await loadShopSettings(shopId);
 
-    const cleanStones = Array.isArray(stones) && stones.length > 0
-      ? sortAlphabetically(sanitizeStones(stones as StoneTypeItem[]))
-      : sortAlphabetically(DEFAULT_STONE_TYPES);
+    const cleanShapes =
+      Array.isArray(shapes) && shapes.length > 0
+        ? sortAlphabetically(sanitizeShapes(shapes as StoneShapeItem[]))
+        : existing.shapes;
 
-    const cleanHideCost = typeof hideCost === 'boolean' ? hideCost : true;
+    const cleanStones =
+      Array.isArray(stones) && stones.length > 0
+        ? sortAlphabetically(sanitizeStones(stones as StoneTypeItem[]))
+        : existing.stones;
+
+    const cleanHideCost = typeof hideCost === 'boolean' ? hideCost : existing.hideCost;
     const cleanLowStockRules =
       lowStockRules !== undefined
         ? sanitizeLowStockRules(lowStockRules)
-        : cachedSettings?.lowStockRules || {};
+        : existing.lowStockRules;
     const updatedAt = new Date().toISOString();
 
-    const payload = {
+    const payload: CachedShopSettings = {
       shapes: cleanShapes,
       stones: cleanStones,
       hideCost: cleanHideCost,
@@ -203,27 +248,21 @@ export async function POST(request: Request) {
       updatedAt,
     };
 
-    // Update in-memory cache immediately
-    cachedSettings = payload;
+    cachedByShop.set(shopId, payload);
 
-    // Persist to Cloudflare R2
-    if (isR2Configured && r2Client) {
-      try {
-        const cmd = new PutObjectCommand({
-          Bucket: bucketName,
-          Key: SETTINGS_KEY,
-          Body: JSON.stringify(payload, null, 2),
-          ContentType: 'application/json',
-        });
-        await r2Client.send(cmd);
-      } catch (r2Err) {
-        console.warn('Failed to write settings to R2:', r2Err);
-      }
+    if (isSupabaseAdminConfigured && supabaseAdmin) {
+      await supabaseAdmin.from('shop_settings').upsert({
+        shop_id: shopId,
+        shapes: payload.shapes,
+        stones: payload.stones,
+        hide_cost: payload.hideCost,
+        low_stock_rules: payload.lowStockRules,
+        updated_at: payload.updatedAt,
+      });
     }
 
     return NextResponse.json({
       success: true,
-      savedToR2: Boolean(isR2Configured && r2Client),
       ...payload,
     });
   } catch (error) {
@@ -237,66 +276,38 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const body = await request.json();
     const cleanLowStockRules = sanitizeLowStockRules(body?.lowStockRules);
-
-    // Ensure we preserve existing shapes/stones/hideCost
-    let base = cachedSettings;
-    if (!base && isR2Configured && r2Client) {
-      try {
-        const res = await r2Client.send(
-          new GetObjectCommand({ Bucket: bucketName, Key: SETTINGS_KEY })
-        );
-        if (res.Body) {
-          const parsed = JSON.parse(await res.Body.transformToString());
-          base = {
-            shapes:
-              Array.isArray(parsed.shapes) && parsed.shapes.length > 0
-                ? sortAlphabetically(sanitizeShapes(parsed.shapes as StoneShapeItem[]))
-                : sortAlphabetically(DEFAULT_STONE_SHAPES),
-            stones:
-              Array.isArray(parsed.stones) && parsed.stones.length > 0
-                ? sortAlphabetically(sanitizeStones(parsed.stones as StoneTypeItem[]))
-                : sortAlphabetically(DEFAULT_STONE_TYPES),
-            hideCost: typeof parsed.hideCost === 'boolean' ? parsed.hideCost : true,
-            lowStockRules: sanitizeLowStockRules(parsed.lowStockRules),
-            updatedAt: parsed.updatedAt || new Date().toISOString(),
-          };
-        }
-      } catch {
-        // use defaults below
-      }
-    }
+    const { settings: base } = await loadShopSettings(shopId);
 
     const updatedAt = new Date().toISOString();
-    const payload = {
-      shapes: base?.shapes || sortAlphabetically(DEFAULT_STONE_SHAPES),
-      stones: base?.stones || sortAlphabetically(DEFAULT_STONE_TYPES),
-      hideCost: base ? base.hideCost : true,
+    const payload: CachedShopSettings = {
+      shapes: base.shapes,
+      stones: base.stones,
+      hideCost: base.hideCost,
       lowStockRules: cleanLowStockRules,
       updatedAt,
     };
 
-    cachedSettings = payload;
+    cachedByShop.set(shopId, payload);
 
-    if (isR2Configured && r2Client) {
-      try {
-        await r2Client.send(
-          new PutObjectCommand({
-            Bucket: bucketName,
-            Key: SETTINGS_KEY,
-            Body: JSON.stringify(payload, null, 2),
-            ContentType: 'application/json',
-          })
-        );
-      } catch (r2Err) {
-        console.warn('Failed to write settings to R2:', r2Err);
-      }
+    if (isSupabaseAdminConfigured && supabaseAdmin) {
+      await supabaseAdmin.from('shop_settings').upsert({
+        shop_id: shopId,
+        shapes: payload.shapes,
+        stones: payload.stones,
+        hide_cost: payload.hideCost,
+        low_stock_rules: payload.lowStockRules,
+        updated_at: payload.updatedAt,
+      });
     }
 
     return NextResponse.json({
       success: true,
-      savedToR2: Boolean(isR2Configured && r2Client),
       ...payload,
     });
   } catch (error) {

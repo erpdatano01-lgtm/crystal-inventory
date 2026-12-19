@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -7,6 +8,17 @@ export const revalidate = 0;
 
 // GET all expenses
 export async function GET() {
+  const auth = await requireShopSession();
+  if (auth.errorResponse) return auth.errorResponse;
+  const { shopId, role } = auth.session;
+
+  if (role !== 'owner') {
+    return NextResponse.json(
+      { error: 'เฉพาะเจ้าของร้านเท่านั้นที่ดูข้อมูลค่าใช้จ่ายได้' },
+      { status: 403 }
+    );
+  }
+
   if (!isSupabaseAdminConfigured || !supabaseAdmin) {
     return NextResponse.json({ error: 'Supabase not configured' }, { status: 503 });
   }
@@ -14,6 +26,7 @@ export async function GET() {
   const { data, error } = await supabaseAdmin
     .from('expenses')
     .select('*')
+    .eq('shop_id', shopId)
     .order('expense_date', { ascending: false });
 
   if (error) {
@@ -35,6 +48,14 @@ export async function GET() {
 // POST: create expense with optional stock_lot
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้น' }, { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -44,19 +65,21 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid expense data' }, { status: 400 });
     }
 
+    const expensePayload = { ...expense, shop_id: shopId };
+
     // 1. Insert expense (with fallback for check constraint if FREEBIE_GIFT not yet in DB enum)
     let savedExpense = null;
     let { data: expData, error: expErr } = await supabaseAdmin
       .from('expenses')
-      .insert([expense])
+      .insert([expensePayload])
       .select()
       .single();
 
-    if (expErr && expense.category === 'FREEBIE_GIFT' && (expErr.code === '23514' || expErr.message?.includes('category'))) {
+    if (expErr && expensePayload.category === 'FREEBIE_GIFT' && (expErr.code === '23514' || expErr.message?.includes('category'))) {
       const fallbackExpense = {
-        ...expense,
+        ...expensePayload,
         category: 'PACKAGING',
-        title: expense.title.startsWith('[ของแถม]') ? expense.title : `[ของแถม] ${expense.title}`,
+        title: expensePayload.title.startsWith('[ของแถม]') ? expensePayload.title : `[ของแถม] ${expensePayload.title}`,
       };
       const retryRes = await supabaseAdmin
         .from('expenses')
@@ -76,6 +99,7 @@ export async function POST(request: NextRequest) {
     let savedLot = null;
     if (createLot && createLot.lot_code) {
       const lotPayload = {
+        shop_id: shopId,
         lot_code: createLot.lot_code,
         expense_id: savedExpense.id,
         total_cost: savedExpense.total_amount,
@@ -108,6 +132,14 @@ export async function POST(request: NextRequest) {
 // PATCH: update expense by id
 export async function PATCH(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้น' }, { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -141,6 +173,7 @@ export async function PATCH(request: NextRequest) {
       .from('expenses')
       .update(updatePayload)
       .eq('id', id)
+      .eq('shop_id', shopId)
       .select()
       .single();
 
@@ -158,6 +191,14 @@ export async function PATCH(request: NextRequest) {
 // DELETE: delete expense by id
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId, role } = auth.session;
+
+    if (role !== 'owner') {
+      return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้น' }, { status: 403 });
+    }
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -169,17 +210,19 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Missing expense ID' }, { status: 400 });
     }
 
-    // 1. Check if any stock_lot is linked to this expense
+    // 1. Check if any stock_lot is linked to this expense (scoped to shop)
     await supabaseAdmin
       .from('stock_lots')
       .update({ expense_id: null })
-      .eq('expense_id', id);
+      .eq('expense_id', id)
+      .eq('shop_id', shopId);
 
-    // 2. Delete expense
+    // 2. Delete expense (scoped to shop)
     const { error } = await supabaseAdmin
       .from('expenses')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('shop_id', shopId);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });

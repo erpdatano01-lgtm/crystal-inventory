@@ -28,6 +28,8 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import GoogleSheetsModal from '@/components/GoogleSheetsModal';
+import { useShop } from '@/components/ShopProvider';
+import { getShopPlanStatus } from '@/lib/planConfig';
 
 interface NavItem {
   href: string;
@@ -46,6 +48,7 @@ interface NavSection {
 
 export default function Navbar() {
   const pathname = usePathname();
+  const { shopName, shops, shop, role, switchShop, logout, userEmail } = useShop();
   const [mounted, setMounted] = useState(false);
   const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -59,7 +62,7 @@ export default function Navbar() {
     setMobileMenuOpen(false);
   }, [pathname]);
 
-  const navSections: NavSection[] = [
+  const rawNavSections: NavSection[] = [
     {
       title: 'ภาพรวมระบบ',
       items: [
@@ -185,6 +188,27 @@ export default function Navbar() {
     },
   ];
 
+  const visibleNavSections = rawNavSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => {
+        if (role && role !== 'owner') {
+          if (item.href === '/expenses' || item.href === '/expenses/intake') {
+            return false;
+          }
+          if (
+            role === 'packer' &&
+            (item.href === '/products/new' || item.href === '/campaigns')
+          ) {
+            return false;
+          }
+        }
+        return true;
+      }),
+    }))
+    .filter((section) => section.items.length > 0);
+
+  const navSections = visibleNavSections;
   const flatNavLinks = navSections.flatMap((section) => section.items);
 
   // Client-safe check based on NEXT_PUBLIC_ variables
@@ -208,13 +232,27 @@ export default function Navbar() {
             </div>
             <div className="min-w-0 flex-1">
               <h1 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
-                Vivida Crystal
+                {shopName}
               </h1>
               <p className="text-[11px] text-zinc-400 truncate">
-                คลังหิน &amp; บัญชี
+                {userEmail || 'คลังหิน & บัญชี'}
               </p>
             </div>
           </Link>
+          {shops.length > 1 && shop && (
+            <select
+              value={shop.id}
+              onChange={(e) => switchShop(e.target.value)}
+              aria-label="สลับร้านค้า"
+              className="mt-2.5 w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium text-zinc-800 outline-none focus:ring-2 focus:ring-zinc-900"
+            >
+              {shops.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Navigation Links (Grouped Sections) */}
@@ -298,11 +336,11 @@ export default function Navbar() {
             <span className="text-[10px] text-zinc-400 font-mono">SYNC</span>
           </button>
 
-          {/* Cloud Status Badge */}
+          {/* Cloud Status Badge & Plan Link */}
           {mounted && (
-            <div
-              suppressHydrationWarning
-              className="flex items-center justify-between px-3 py-1.5 rounded-xl text-[11px] text-zinc-500 border border-zinc-100 bg-zinc-50/70"
+            <Link
+              href="/pricing"
+              className="flex items-center justify-between px-3 py-1.5 rounded-xl text-[11px] text-zinc-600 hover:text-zinc-900 border border-zinc-200/80 bg-zinc-50/70 hover:bg-zinc-100 transition"
             >
               <div className="flex items-center gap-1.5 truncate">
                 <span
@@ -311,22 +349,30 @@ export default function Navbar() {
                   }`}
                 />
                 <span className="truncate">
-                  {isCloudConnected ? 'Cloud Online' : 'Local Mode'}
+                  {(() => {
+                    const st = getShopPlanStatus(shop);
+                    if (st.plan === 'trial' && st.daysLeft !== null) {
+                      return st.isExpired
+                        ? 'หมดอายุทดลองใช้'
+                        : `ทดลองใช้ (${st.daysLeft} วัน)`;
+                    }
+                    return `แพ็กเกจ ${st.planLabel}`;
+                  })()}
                 </span>
               </div>
-            </div>
+              <span className="text-[10px] font-semibold text-zinc-500 shrink-0">
+                อัปเกรด
+              </span>
+            </Link>
           )}
 
           <button
             type="button"
-            onClick={async () => {
-              await fetch('/api/auth/passcode', { method: 'DELETE' });
-              window.location.href = '/login';
-            }}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 border border-zinc-200/80 transition"
+            onClick={logout}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-medium text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 border border-zinc-200/80 transition cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" />
-            <span>ล็อคหน้าเว็บ</span>
+            <span>ออกจากระบบ</span>
           </button>
         </div>
       </aside>
@@ -341,12 +387,14 @@ export default function Navbar() {
           </div>
           <div>
             <div className="flex items-center gap-1">
-              <h1 className="text-sm font-black text-slate-900">Vivida Crystal</h1>
+              <h1 className="text-sm font-black text-slate-900 truncate max-w-[140px]">
+                {shopName}
+              </h1>
               <span className="text-[8px] font-bold px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800">
-                Pro
+                {shop?.plan ? shop.plan.toUpperCase() : 'PRO'}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 leading-tight">ระบบคลังหิน & บัญชี</p>
+            <p className="text-[10px] text-slate-400 leading-tight">ระบบคลังหิน &amp; บัญชี</p>
           </div>
         </Link>
 

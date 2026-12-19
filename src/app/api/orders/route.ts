@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 import { Order, OrderItem } from '@/types';
 
 export const runtime = 'nodejs';
@@ -10,6 +11,10 @@ export const revalidate = 0;
 // GET all orders
 export async function GET() {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -18,10 +23,16 @@ export async function GET() {
     const { data: orders, error: ordErr } = await supabaseAdmin
       .from('orders')
       .select('*')
+      .eq('shop_id', shopId)
       .order('order_date', { ascending: false })
       .order('created_at', { ascending: false });
 
     if (!ordErr && orders) {
+      if (auth.session.role !== 'owner') {
+        return NextResponse.json(
+          orders.map((o: Record<string, unknown>) => ({ ...o, total_cost: 0, profit: 0 }))
+        );
+      }
       return NextResponse.json(orders);
     }
 
@@ -29,6 +40,7 @@ export async function GET() {
     const { data: movements, error: movErr } = await supabaseAdmin
       .from('stock_movements')
       .select('*, products(*)')
+      .eq('shop_id', shopId)
       .eq('reason', 'SOLD')
       .order('created_at', { ascending: false });
 
@@ -99,6 +111,12 @@ export async function GET() {
       return (b.created_at || '').localeCompare(a.created_at || '');
     });
 
+    if (auth.session.role !== 'owner') {
+      return NextResponse.json(
+        reconstructedOrders.map((o) => ({ ...o, total_cost: 0, profit: 0 }))
+      );
+    }
+
     return NextResponse.json(reconstructedOrders);
   } catch (err: unknown) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });
@@ -108,6 +126,10 @@ export async function GET() {
 // POST: create new order / invoice & auto-deduct stock
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -134,6 +156,7 @@ export async function POST(request: NextRequest) {
         .from('products')
         .select('qty_on_hand')
         .eq('id', item.product_id)
+        .eq('shop_id', shopId)
         .single();
 
       const currentQty = typeof curProd?.qty_on_hand === 'number' ? curProd.qty_on_hand : 1;
@@ -148,11 +171,13 @@ export async function POST(request: NextRequest) {
           qty_on_hand: newQty,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', item.product_id);
+        .eq('id', item.product_id)
+        .eq('shop_id', shopId);
 
       // 2. Insert stock movement with full order json in note
       await supabaseAdmin.from('stock_movements').insert([
         {
+          shop_id: shopId,
           product_id: item.product_id,
           change_qty: -item.qty,
           reason: 'SOLD',
@@ -165,6 +190,7 @@ export async function POST(request: NextRequest) {
     try {
       await supabaseAdmin.from('orders').insert([
         {
+          shop_id: shopId,
           id: orderData.id,
           order_no: orderData.order_no,
           order_date: orderData.order_date,
@@ -201,6 +227,10 @@ export async function POST(request: NextRequest) {
 // PATCH: update existing order fields (tracking_no, status, packing_video_url, packed_at, packed_items_log, notes)
 export async function PATCH(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -264,6 +294,7 @@ export async function PATCH(request: NextRequest) {
     const { data: movements } = await supabaseAdmin
       .from('stock_movements')
       .select('*, products(*)')
+      .eq('shop_id', shopId)
       .eq('reason', 'SOLD');
 
     const matchedMovementIds: string[] = [];
@@ -459,10 +490,12 @@ export async function PATCH(request: NextRequest) {
             qty_on_hand: newQty,
             updated_at: new Date().toISOString(),
           })
-          .eq('id', item.product_id);
+          .eq('id', item.product_id)
+          .eq('shop_id', shopId);
 
         await supabaseAdmin.from('stock_movements').insert([
           {
+            shop_id: shopId,
             product_id: item.product_id,
             change_qty: -deductQty,
             reason: 'SOLD',
@@ -488,7 +521,7 @@ export async function PATCH(request: NextRequest) {
         : updatePayload;
 
       if (Object.keys(tablePayload).length > 0) {
-        let query = supabaseAdmin.from('orders').update(tablePayload);
+        let query = supabaseAdmin.from('orders').update(tablePayload).eq('shop_id', shopId);
         if (id) {
           query = query.eq('id', id);
         } else if (order_no) {
@@ -517,6 +550,10 @@ export async function PATCH(request: NextRequest) {
 // DELETE: delete order and optionally restore stock
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -533,10 +570,10 @@ export async function DELETE(request: NextRequest) {
     // 1. Attempt delete from orders table if exists
     try {
       if (id) {
-        await supabaseAdmin.from('orders').delete().eq('id', id);
+        await supabaseAdmin.from('orders').delete().eq('id', id).eq('shop_id', shopId);
       }
       if (orderNo) {
-        await supabaseAdmin.from('orders').delete().eq('order_no', orderNo);
+        await supabaseAdmin.from('orders').delete().eq('order_no', orderNo).eq('shop_id', shopId);
       }
     } catch {
       // Ignore if orders table does not exist
@@ -546,6 +583,7 @@ export async function DELETE(request: NextRequest) {
     const { data: movements } = await supabaseAdmin
       .from('stock_movements')
       .select('*')
+      .eq('shop_id', shopId)
       .eq('reason', 'SOLD');
 
     let deletedCount = 0;
@@ -597,6 +635,7 @@ export async function DELETE(request: NextRequest) {
               .from('products')
               .select('id, qty_on_hand')
               .eq('id', m.product_id)
+              .eq('shop_id', shopId)
               .single();
 
             const currentQty = curP?.qty_on_hand ?? 0;
@@ -610,13 +649,15 @@ export async function DELETE(request: NextRequest) {
                 qty_on_hand: restoredQty,
                 updated_at: new Date().toISOString(),
               })
-              .eq('id', m.product_id);
+              .eq('id', m.product_id)
+              .eq('shop_id', shopId);
           }
 
           const { error: delErr } = await supabaseAdmin
             .from('stock_movements')
             .delete()
-            .eq('id', m.id);
+            .eq('id', m.id)
+            .eq('shop_id', shopId);
 
           if (!delErr) {
             deletedCount++;

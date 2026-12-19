@@ -3,6 +3,7 @@ import {
   loadBarcodePrintStore,
   markProductsBarcodePrinted,
 } from '@/lib/barcodePrintStore';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,11 @@ export const revalidate = 0;
 
 export async function GET() {
   try {
-    const store = await loadBarcodePrintStore();
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
+    const store = await loadBarcodePrintStore(shopId);
     return NextResponse.json({
       printed: store.printed,
       updatedAt: store.updatedAt,
@@ -26,6 +31,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const body = await request.json();
     const productIds = Array.isArray(body?.productIds)
       ? body.productIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
@@ -39,7 +48,7 @@ export async function POST(request: NextRequest) {
     }
 
     const printed = body?.printed !== false;
-    const saved = await markProductsBarcodePrinted(productIds, printed);
+    const saved = await markProductsBarcodePrinted(productIds, printed, shopId);
 
     return NextResponse.json({
       success: true,

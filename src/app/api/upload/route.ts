@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { uploadToR2, isR2Configured, isValidR2Folder } from '@/lib/r2';
 import { getErrorMessage } from '@/lib/errorUtils';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,10 @@ const ALLOWED_UPLOAD_MIME_TYPES = new Set([
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
     const rawFolder = formData.get('folder');
@@ -69,7 +74,7 @@ export async function POST(request: NextRequest) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
-    const publicUrl = await uploadToR2(buffer, fileName, folder, sku, contentType);
+    const publicUrl = await uploadToR2(buffer, fileName, folder, sku, contentType, shopId);
 
     return NextResponse.json({
       url: publicUrl,

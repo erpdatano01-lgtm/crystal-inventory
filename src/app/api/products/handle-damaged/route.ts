@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { setProductCampaignAssignment } from '@/lib/campaignStore';
+import { requireShopSession } from '@/lib/authContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ totalDamagedLoss: 0, count: 0, items: [] });
     }
@@ -14,6 +19,7 @@ export async function GET() {
     const { data, error } = await supabaseAdmin
       .from('stock_movements')
       .select('id, product_id, change_qty, note, created_at, products(id, sku, name, cost_price)')
+      .eq('shop_id', shopId)
       .eq('reason', 'DAMAGED')
       .order('created_at', { ascending: false });
 
@@ -53,6 +59,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireShopSession();
+    if (auth.errorResponse) return auth.errorResponse;
+    const { shopId } = auth.session;
+
     if (!isSupabaseAdminConfigured || !supabaseAdmin) {
       return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
     }
@@ -70,6 +80,7 @@ export async function POST(request: NextRequest) {
       .from('products')
       .select('*')
       .eq('id', productId)
+      .eq('shop_id', shopId)
       .single();
 
     if (getErr || !cur) {
@@ -100,6 +111,7 @@ export async function POST(request: NextRequest) {
           updated_at: nowIso,
         })
         .eq('id', productId)
+        .eq('shop_id', shopId)
         .select()
         .single();
 
@@ -109,11 +121,12 @@ export async function POST(request: NextRequest) {
 
       // Remove from any Ad Campaign if fully damaged
       if (newQty === 0) {
-        await setProductCampaignAssignment([productId], null).catch(() => {});
+        await setProductCampaignAssignment([productId], null, shopId).catch(() => {});
       }
 
       await supabaseAdmin.from('stock_movements').insert([
         {
+          shop_id: shopId,
           product_id: productId,
           change_qty: -deductQty,
           reason: 'DAMAGED',
@@ -132,11 +145,12 @@ export async function POST(request: NextRequest) {
     const baseSku = String(cur.sku || '');
     let newSku = baseSku.startsWith('GIFT-') ? baseSku : `GIFT-${baseSku}`;
 
-    // Ensure newSku does not collide
+    // Ensure newSku does not collide within this shop
     if (newSku !== baseSku) {
       const { data: dup } = await supabaseAdmin
         .from('products')
         .select('id')
+        .eq('shop_id', shopId)
         .ilike('sku', newSku)
         .limit(1);
       if (dup && dup.length > 0) {
@@ -166,6 +180,7 @@ export async function POST(request: NextRequest) {
         updated_at: nowIso,
       })
       .eq('id', productId)
+      .eq('shop_id', shopId)
       .select()
       .single();
 
@@ -174,10 +189,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Remove from any Ad Campaign since it's now a freebie
-    await setProductCampaignAssignment([productId], null).catch(() => {});
+    await setProductCampaignAssignment([productId], null, shopId).catch(() => {});
 
     await supabaseAdmin.from('stock_movements').insert([
       {
+        shop_id: shopId,
         product_id: productId,
         change_qty: 0,
         reason: 'CRAFT_USE',

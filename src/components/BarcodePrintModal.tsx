@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { Product } from '@/types';
+import { useShop } from '@/components/ShopProvider';
 import {
   BarcodeLabelConfig,
   BARCODE_SIZE_PRESETS,
@@ -83,6 +84,8 @@ export default function BarcodePrintModal({
   initialSelectedProducts,
   onPrintSuccess,
 }: BarcodePrintModalProps) {
+  const { shopName } = useShop();
+  const upperStoreName = (shopName || 'VIVIDA CRYSTAL').toUpperCase();
   const [config, setConfig] = useState<BarcodeLabelConfig>(() => getSavedBarcodeConfig());
   const [copiesMap, setCopiesMap] = useState<Record<string, number>>({});
   const [searchTerm, setSearchTerm] = useState('');
@@ -476,7 +479,10 @@ export default function BarcodePrintModal({
     setDirectPrintError('');
     setIsDirectPrinting(true);
     try {
-      await printDirectToNiimbotB2Pro(selectedItems, config, {
+      await printDirectToNiimbotB2Pro(
+        selectedItems,
+        { ...config, storeName: upperStoreName },
+        {
         density: niimbotDensity,
         dpi: niimbotDpiState,
         paperType: config.paperType,
@@ -662,7 +668,7 @@ export default function BarcodePrintModal({
             <div class="qr-right-info">
               ${
                 config.showStoreName
-                  ? `<div class="store-line">VIVIDA CRYSTAL</div>`
+                  ? `<div class="store-line">${upperStoreName}</div>`
                   : ''
               }
               ${
@@ -699,7 +705,7 @@ export default function BarcodePrintModal({
           <div class="label-card ${extraClass}">
             ${
               config.showStoreName
-                ? `<div class="store-line">VIVIDA CRYSTAL</div>`
+                ? `<div class="store-line">${upperStoreName}</div>`
                 : ''
             }
             ${
@@ -1148,7 +1154,7 @@ export default function BarcodePrintModal({
         const items: Array<{ lines: string[]; font: string; lineH: number; dividerBefore?: boolean }> = [];
         if (config.showStoreName) {
           const f = `800 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-          items.push({ lines: ['VIVIDA CRYSTAL'], font: f, lineH: storeLineH });
+          items.push({ lines: [upperStoreName], font: f, lineH: storeLineH });
         }
         if (config.showStoneName && displayName) {
           const f = `700 ${nameFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -1216,7 +1222,7 @@ export default function BarcodePrintModal({
       // Optional: Store Name (only if enabled, placed above stone name)
       if (config.showStoreName) {
         ctx.font = `800 ${storeFontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.fillText('VIVIDA CRYSTAL', canvasW / 2, textY, innerW);
+        ctx.fillText(upperStoreName, canvasW / 2, textY, innerW);
         textY += storeLineH;
       }
 
@@ -1488,7 +1494,7 @@ export default function BarcodePrintModal({
                 style={{ fontSize: `${metrics.storeFontPt}pt` }}
                 className="font-extrabold tracking-wider uppercase leading-[1.15] whitespace-normal break-words w-full text-black"
               >
-                VIVIDA CRYSTAL
+                {upperStoreName}
               </div>
             )}
 
@@ -1564,7 +1570,7 @@ export default function BarcodePrintModal({
             style={{ fontSize: `${metrics.storeFontPt}pt` }}
             className="font-extrabold tracking-wider uppercase leading-none truncate w-full text-black"
           >
-            VIVIDA CRYSTAL
+            {upperStoreName}
           </div>
         )}
 
