@@ -10,6 +10,7 @@ import {
   DEFAULT_SHOP_SLUG,
 } from '@/lib/shopConstants';
 import { Shop, ShopRole } from '@/types';
+import { getShopPlanStatus } from '@/lib/planConfig';
 
 export const ACTIVE_SHOP_COOKIE_NAME = 'crystal_active_shop';
 
@@ -156,9 +157,11 @@ export function canManageCatalog(role: ShopRole | null | undefined): boolean {
 
 /**
  * Require a valid authenticated session with an active shop for API routes.
- * Returns either `{ session }` or `{ errorResponse }` (401/403).
+ * Optionally enforces active (non-expired) plan for write/create operations.
  */
-export async function requireShopSession(): Promise<
+export async function requireShopSession(options?: {
+  requireActivePlan?: boolean;
+}): Promise<
   | { session: ShopSessionResult; errorResponse?: never }
   | { session?: never; errorResponse: NextResponse }
 > {
@@ -175,6 +178,21 @@ export async function requireShopSession(): Promise<
         { status: 403 }
       ),
     };
+  }
+  if (options?.requireActivePlan) {
+    const planStatus = getShopPlanStatus(ctx.shop);
+    if (planStatus.isExpired) {
+      return {
+        errorResponse: NextResponse.json(
+          {
+            error:
+              'แพ็กเกจทดลองใช้หรือสมาชิกของร้านหมดอายุแล้ว กรุณาต่ออายุที่หน้า /pricing เพื่อเพิ่มรายการใหม่',
+            code: 'PLAN_EXPIRED',
+          },
+          { status: 402 }
+        ),
+      };
+    }
   }
   return {
     session: {

@@ -14,7 +14,7 @@ export const revalidate = 0;
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireShopSession();
+    const auth = await requireShopSession({ requireActivePlan: true });
     if (auth.errorResponse) return auth.errorResponse;
     const { shopId, role } = auth.session;
 

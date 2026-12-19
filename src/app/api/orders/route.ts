@@ -126,7 +126,7 @@ export async function GET() {
 // POST: create new order / invoice & auto-deduct stock
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireShopSession();
+    const auth = await requireShopSession({ requireActivePlan: true });
     if (auth.errorResponse) return auth.errorResponse;
     const { shopId } = auth.session;
 

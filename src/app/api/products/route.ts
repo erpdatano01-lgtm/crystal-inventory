@@ -56,7 +56,7 @@ export async function GET() {
 // POST: create product + initial stock movement
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireShopSession();
+    const auth = await requireShopSession({ requireActivePlan: true });
     if (auth.errorResponse) return auth.errorResponse;
     const { shopId, role } = auth.session;
 

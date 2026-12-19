@@ -3,6 +3,7 @@ import {
   ACTIVE_SHOP_COOKIE_NAME,
   getActiveShopContext,
 } from '@/lib/authContext';
+import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,4 +41,46 @@ export async function POST(request: NextRequest) {
     maxAge: 60 * 60 * 24 * 365,
   });
   return res;
+}
+
+export async function PATCH(request: NextRequest) {
+  const ctx = await getActiveShopContext();
+  if (!ctx || !ctx.shopId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (ctx.role !== 'owner') {
+    return NextResponse.json({ error: 'เฉพาะเจ้าของร้านเท่านั้นที่แก้ไขข้อมูลร้านได้' }, { status: 403 });
+  }
+  if (!isSupabaseAdminConfigured || !supabaseAdmin) {
+    return NextResponse.json({ error: 'Supabase admin not configured' }, { status: 503 });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const updatePayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (body?.name !== undefined) {
+    const name = String(body.name || '').trim();
+    if (name.length < 2 || name.length > 80) {
+      return NextResponse.json({ error: 'ชื่อร้านต้องมีความยาว 2–80 ตัวอักษร' }, { status: 400 });
+    }
+    updatePayload.name = name;
+  }
+
+  if (body?.logoUrl !== undefined) {
+    updatePayload.logo_url = body.logoUrl ? String(body.logoUrl).trim() : null;
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('shops')
+    .update(updatePayload)
+    .eq('id', ctx.shopId)
+    .select('*')
+    .single();
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 400 });
+  }
+  return NextResponse.json({ shop: data });
 }

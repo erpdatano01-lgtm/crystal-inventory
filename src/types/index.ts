@@ -27,6 +27,24 @@ export interface ShopMember {
   created_at: string;
 }
 
+export interface ShopPreferences {
+  senderPhone: string;
+  senderAddress: string;
+  receiptFooter: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+  promptpayId: string;
+  defaultChannel: string;
+  defaultShippingFee: number;
+  freeShippingThreshold: number;
+  defaultLabelFormat: '100x150' | '50x50' | '50x30';
+  defaultQrMode: 'order_no' | 'packing_url';
+  markupPresets: number[];
+  defaultPackagingCost: number;
+  defaultLowStockThreshold: number;
+}
+
 export interface ShopSettingsRecord {
   shop_id: string;
   shapes: unknown[];
@@ -35,6 +53,7 @@ export interface ShopSettingsRecord {
   low_stock_rules: Record<string, number>;
   barcode_printed: Record<string, unknown>;
   campaigns: unknown[];
+  preferences?: Partial<ShopPreferences>;
   updated_at: string;
 }
 

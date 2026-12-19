@@ -3,7 +3,8 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, bucketName, isR2Configured } from '@/lib/r2';
 import { supabaseAdmin, isSupabaseAdminConfigured } from '@/lib/supabaseAdmin';
 import { requireShopSession } from '@/lib/authContext';
-import { DEFAULT_SHOP_ID } from '@/lib/shopConstants';
+import { DEFAULT_SHOP_ID, DEFAULT_SHOP_PREFERENCES } from '@/lib/shopConstants';
+import { ShopPreferences } from '@/types';
 import {
   DEFAULT_STONE_SHAPES,
   DEFAULT_STONE_TYPES,
@@ -23,7 +24,33 @@ interface CachedShopSettings {
   stones: StoneTypeItem[];
   hideCost: boolean;
   lowStockRules: Record<string, number>;
+  preferences: ShopPreferences;
   updatedAt: string;
+}
+
+function sanitizePreferences(raw: unknown, fallback: ShopPreferences = DEFAULT_SHOP_PREFERENCES): ShopPreferences {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+  const r = raw as Record<string, unknown>;
+  const markups = Array.isArray(r.markupPresets)
+    ? r.markupPresets.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+    : fallback.markupPresets;
+  return {
+    senderPhone: typeof r.senderPhone === 'string' ? r.senderPhone.trim() : fallback.senderPhone,
+    senderAddress: typeof r.senderAddress === 'string' ? r.senderAddress.trim() : fallback.senderAddress,
+    receiptFooter: typeof r.receiptFooter === 'string' ? r.receiptFooter.trim() : fallback.receiptFooter,
+    bankName: typeof r.bankName === 'string' ? r.bankName.trim() : fallback.bankName,
+    bankAccountNumber: typeof r.bankAccountNumber === 'string' ? r.bankAccountNumber.trim() : fallback.bankAccountNumber,
+    bankAccountName: typeof r.bankAccountName === 'string' ? r.bankAccountName.trim() : fallback.bankAccountName,
+    promptpayId: typeof r.promptpayId === 'string' ? r.promptpayId.trim() : fallback.promptpayId,
+    defaultChannel: typeof r.defaultChannel === 'string' && r.defaultChannel.trim() ? r.defaultChannel.trim() : fallback.defaultChannel,
+    defaultShippingFee: r.defaultShippingFee !== undefined && Number.isFinite(Number(r.defaultShippingFee)) ? Math.max(0, Number(r.defaultShippingFee)) : fallback.defaultShippingFee,
+    freeShippingThreshold: r.freeShippingThreshold !== undefined && Number.isFinite(Number(r.freeShippingThreshold)) ? Math.max(0, Number(r.freeShippingThreshold)) : fallback.freeShippingThreshold,
+    defaultLabelFormat: r.defaultLabelFormat === '50x50' || r.defaultLabelFormat === '50x30' || r.defaultLabelFormat === '100x150' ? r.defaultLabelFormat : fallback.defaultLabelFormat,
+    defaultQrMode: r.defaultQrMode === 'packing_url' || r.defaultQrMode === 'order_no' ? r.defaultQrMode : fallback.defaultQrMode,
+    markupPresets: markups.length > 0 ? markups : fallback.markupPresets,
+    defaultPackagingCost: r.defaultPackagingCost !== undefined && Number.isFinite(Number(r.defaultPackagingCost)) ? Math.max(0, Number(r.defaultPackagingCost)) : fallback.defaultPackagingCost,
+    defaultLowStockThreshold: r.defaultLowStockThreshold !== undefined && Number.isFinite(Number(r.defaultLowStockThreshold)) ? Math.max(0, Math.round(Number(r.defaultLowStockThreshold))) : fallback.defaultLowStockThreshold,
+  };
 }
 
 const cachedByShop = new Map<string, CachedShopSettings>();
@@ -104,6 +131,7 @@ async function loadLegacyR2Settings(): Promise<CachedShopSettings | null> {
           : sortAlphabetically(DEFAULT_STONE_TYPES),
       hideCost: typeof parsed.hideCost === 'boolean' ? parsed.hideCost : true,
       lowStockRules: sanitizeLowStockRules(parsed.lowStockRules),
+      preferences: sanitizePreferences(parsed.preferences),
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
@@ -118,7 +146,7 @@ async function loadShopSettings(shopId: string): Promise<{ settings: CachedShopS
   if (isSupabaseAdminConfigured && supabaseAdmin) {
     const { data } = await supabaseAdmin
       .from('shop_settings')
-      .select('shapes, stones, hide_cost, low_stock_rules, updated_at')
+      .select('shapes, stones, hide_cost, low_stock_rules, preferences, updated_at')
       .eq('shop_id', shopId)
       .maybeSingle();
 
@@ -139,6 +167,7 @@ async function loadShopSettings(shopId: string): Promise<{ settings: CachedShopS
             : sortAlphabetically(DEFAULT_STONE_TYPES),
         hideCost: typeof data.hide_cost === 'boolean' ? data.hide_cost : false,
         lowStockRules: sanitizeLowStockRules(data.low_stock_rules),
+        preferences: sanitizePreferences(data.preferences),
         updatedAt: data.updated_at || new Date().toISOString(),
       };
       cachedByShop.set(shopId, resolved);
@@ -168,6 +197,7 @@ async function loadShopSettings(shopId: string): Promise<{ settings: CachedShopS
     stones: sortAlphabetically(DEFAULT_STONE_TYPES),
     hideCost: false,
     lowStockRules: {},
+    preferences: DEFAULT_SHOP_PREFERENCES,
     updatedAt: new Date().toISOString(),
   };
   cachedByShop.set(shopId, defaults);
@@ -219,7 +249,7 @@ export async function POST(request: Request) {
     const { shopId } = auth.session;
 
     const body = await request.json();
-    const { shapes, stones, hideCost, lowStockRules } = body;
+    const { shapes, stones, hideCost, lowStockRules, preferences } = body;
 
     const { settings: existing } = await loadShopSettings(shopId);
 
@@ -238,6 +268,10 @@ export async function POST(request: Request) {
       lowStockRules !== undefined
         ? sanitizeLowStockRules(lowStockRules)
         : existing.lowStockRules;
+    const cleanPreferences =
+      preferences !== undefined
+        ? sanitizePreferences(preferences, existing.preferences)
+        : existing.preferences;
     const updatedAt = new Date().toISOString();
 
     const payload: CachedShopSettings = {
@@ -245,6 +279,7 @@ export async function POST(request: Request) {
       stones: cleanStones,
       hideCost: cleanHideCost,
       lowStockRules: cleanLowStockRules,
+      preferences: cleanPreferences,
       updatedAt,
     };
 
@@ -257,6 +292,7 @@ export async function POST(request: Request) {
         stones: payload.stones,
         hide_cost: payload.hideCost,
         low_stock_rules: payload.lowStockRules,
+        preferences: payload.preferences,
         updated_at: payload.updatedAt,
       });
     }
@@ -290,6 +326,7 @@ export async function PATCH(request: Request) {
       stones: base.stones,
       hideCost: base.hideCost,
       lowStockRules: cleanLowStockRules,
+      preferences: base.preferences,
       updatedAt,
     };
 

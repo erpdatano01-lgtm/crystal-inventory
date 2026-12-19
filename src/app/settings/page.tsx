@@ -3,6 +3,14 @@
 import React, { useState, useEffect } from 'react';
 import Navbar from '@/components/Navbar';
 import TeamManagementSection from '@/components/TeamManagementSection';
+import AccountSection from '@/components/AccountSection';
+import {
+  OverviewShopSection,
+  SalesShippingSection,
+  CostsAccountingSection,
+} from '@/components/UnifiedSettingsSections';
+import { ShopPreferences } from '@/types';
+import { DEFAULT_SHOP_PREFERENCES } from '@/lib/shopConstants';
 import {
   Settings,
   Gem,
@@ -27,6 +35,13 @@ import {
   Loader2,
   Rows2,
   Users,
+  LayoutDashboard,
+  ShoppingBag,
+  Receipt,
+  Store,
+  Truck,
+  Calculator,
+  UserCircle2,
 } from 'lucide-react';
 import {
   BarcodeLabelConfig,
@@ -73,9 +88,37 @@ import {
   fetchCloudSettings,
 } from '@/lib/settingsService';
 
+type SettingsCategory = 'overview' | 'inventory' | 'sales' | 'costs';
+type SettingsSubTab =
+  | 'shop-profile'
+  | 'team'
+  | 'account'
+  | 'shapes'
+  | 'stones'
+  | 'printer'
+  | 'tester'
+  | 'sales-defaults'
+  | 'privacy'
+  | 'accounting';
+
+const CATEGORY_DEFAULT_TAB: Record<SettingsCategory, SettingsSubTab> = {
+  overview: 'shop-profile',
+  inventory: 'shapes',
+  sales: 'sales-defaults',
+  costs: 'privacy',
+};
+
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'shapes' | 'stones' | 'tester' | 'privacy' | 'printer' | 'team'>('shapes');
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>('overview');
+  const [activeTab, setActiveTab] = useState<SettingsSubTab>('shop-profile');
   const [hideCost, setHideCost] = useState(true);
+  const [preferences, setPreferences] = useState<ShopPreferences>(DEFAULT_SHOP_PREFERENCES);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+
+  const selectCategory = (cat: SettingsCategory) => {
+    setActiveCategory(cat);
+    setActiveTab(CATEGORY_DEFAULT_TAB[cat]);
+  };
 
   // Printer & NIIMBOT state (shared via localStorage with BarcodePrintModal)
   const [printerConfig, setPrinterConfig] = useState<BarcodeLabelConfig>(DEFAULT_BARCODE_CONFIG);
@@ -172,10 +215,37 @@ export default function SettingsPage() {
       }
     });
 
+    fetch('/api/settings', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.preferences) {
+          setPreferences({ ...DEFAULT_SHOP_PREFERENCES, ...data.preferences });
+        }
+      })
+      .catch(() => {});
+
     return () => {
       unsubscribe();
     };
   }, []);
+
+  const handleSavePreferences = async (next: ShopPreferences) => {
+    setSavingPreferences(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: next }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.preferences) {
+        setPreferences({ ...DEFAULT_SHOP_PREFERENCES, ...data.preferences });
+        showToast('บันทึกการตั้งค่าเรียบร้อยแล้ว');
+      }
+    } finally {
+      setSavingPreferences(false);
+    }
+  };
 
   // ----------------------------------------------------
   // PRINTER & NIIMBOT HANDLERS
@@ -719,107 +789,258 @@ export default function SettingsPage() {
         {/* Header */}
         <div className="pb-5 border-b border-zinc-200">
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-900">
-            ตั้งค่าระบบรับหิน &amp; รหัส SKU
+            ศูนย์รวมการตั้งค่าระบบทั้งหมด
           </h1>
           <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
-            จัดการรูปทรง ชนิดหิน ตัวย่อรหัสสินค้า และเครื่องพิมพ์บาร์โค้ด
+            จัดการครบทุกหมวดหมู่ในที่เดียว: ภาพรวมร้าน &amp; ทีมงาน, คลังสินค้า, การขาย &amp; จัดส่ง และต้นทุน &amp; บัญชี
           </p>
         </div>
 
-        {/* Tab switcher */}
-        <div className="grid grid-cols-2 sm:inline-flex sm:items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('shapes')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
-              activeTab === 'shapes'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-            <span className="truncate">รูปทรงหิน</span>
-            <span className="text-[11px] px-1.5 py-0.2 rounded-md bg-purple-100 text-purple-800 tabular-nums shrink-0">
-              {shapes.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('stones')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
-              activeTab === 'stones'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Gem className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="truncate">ชนิดหิน &amp; แร่</span>
-            <span className="text-[11px] px-1.5 py-0.2 rounded-md bg-indigo-100 text-indigo-800 tabular-nums shrink-0">
-              {stones.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('tester')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
-              activeTab === 'tester'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span className="truncate">ทดลองสร้าง SKU</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('privacy')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
-              activeTab === 'privacy'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span className="truncate">ซ่อนราคาทุน</span>
-            {hideCost && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 font-bold shrink-0">
-                ON
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('printer')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 col-span-2 sm:col-span-1 ${
-              activeTab === 'printer'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Printer className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="truncate">เครื่องพิมพ์ &amp; บาร์โค้ด</span>
-            {niimbotConn.connected && (
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="NIIMBOT เชื่อมต่ออยู่" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('team')}
-            className={`px-3 sm:px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors flex items-center justify-center sm:justify-start gap-1.5 min-w-0 ${
-              activeTab === 'team'
-                ? 'bg-white text-slate-900 border border-slate-200/80'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-            <span className="truncate">ทีมงาน &amp; สิทธิ์</span>
-          </button>
+        {/* 4 Main Category Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {(
+            [
+              {
+                id: 'overview',
+                label: 'ภาพรวม',
+                desc: 'ข้อมูลร้าน, แพ็กเกจ & ทีมงาน',
+                icon: LayoutDashboard,
+              },
+              {
+                id: 'inventory',
+                label: 'คลังสินค้า',
+                desc: 'ทรงหิน, ชนิดหิน, SKU & เครื่องพิมพ์',
+                icon: Layers,
+              },
+              {
+                id: 'sales',
+                label: 'การขาย & จัดส่ง',
+                desc: 'ค่าส่ง, ส่งฟรี & ใบปะหน้า',
+                icon: ShoppingBag,
+              },
+              {
+                id: 'costs',
+                label: 'ต้นทุน & บัญชี',
+                desc: 'ซ่อนทุน, ตัวคูณราคา, Export & ล้างข้อมูล',
+                icon: Receipt,
+              },
+            ] as const
+          ).map((cat) => {
+            const Icon = cat.icon;
+            const isActive = activeCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => selectCategory(cat.id)}
+                className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex items-start gap-3 ${
+                  isActive
+                    ? 'bg-zinc-900 text-white border-zinc-900 shadow-sm'
+                    : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <span
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    isActive ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold truncate">{cat.label}</div>
+                  <div
+                    className={`text-[11px] truncate mt-0.5 ${
+                      isActive ? 'text-zinc-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {cat.desc}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
+
+        {/* Sub-tabs inside selected category */}
+        {activeCategory === 'overview' && (
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('shop-profile')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'shop-profile'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5 text-zinc-700" />
+              <span>ข้อมูลร้านค้า &amp; แพ็กเกจ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('team')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'team'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-purple-600" />
+              <span>ทีมงาน &amp; สิทธิ์</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('account')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'account'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserCircle2 className="w-3.5 h-3.5 text-zinc-700" />
+              <span>บัญชีผู้ใช้ (Account)</span>
+            </button>
+          </div>
+        )}
+
+        {activeCategory === 'inventory' && (
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('shapes')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'shapes'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-purple-600" />
+              <span>รูปทรงหิน</span>
+              <span className="text-[11px] px-1.5 rounded-md bg-purple-100 text-purple-800 tabular-nums">
+                {shapes.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('stones')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'stones'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Gem className="w-3.5 h-3.5 text-indigo-600" />
+              <span>ชนิดหิน &amp; แร่</span>
+              <span className="text-[11px] px-1.5 rounded-md bg-indigo-100 text-indigo-800 tabular-nums">
+                {stones.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('printer')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'printer'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Printer className="w-3.5 h-3.5 text-indigo-600" />
+              <span>เครื่องพิมพ์ &amp; บาร์โค้ด</span>
+              {niimbotConn.connected && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500" title="NIIMBOT เชื่อมต่ออยู่" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tester')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'tester'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              <span>ทดลองสร้าง SKU</span>
+            </button>
+          </div>
+        )}
+
+        {activeCategory === 'sales' && (
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('sales-defaults')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'sales-defaults'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5 text-blue-600" />
+              <span>ค่าส่ง, ส่งฟรี &amp; ใบปะหน้า</span>
+            </button>
+          </div>
+        )}
+
+        {activeCategory === 'costs' && (
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab('privacy')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'privacy'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>ซ่อนราคาทุน</span>
+              {hideCost && (
+                <span className="text-[10px] px-1.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">
+                  ON
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('accounting')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
+                activeTab === 'accounting'
+                  ? 'bg-white text-slate-900 border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5 text-amber-600" />
+              <span>ตัวคูณราคา, สต็อกขั้นต่ำ &amp; Export</span>
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'shop-profile' && (
+          <OverviewShopSection
+            preferences={preferences}
+            onSavePreferences={handleSavePreferences}
+            savingPreferences={savingPreferences}
+          />
+        )}
+
+        {activeTab === 'account' && <AccountSection />}
+
+        {activeTab === 'sales-defaults' && (
+          <SalesShippingSection
+            preferences={preferences}
+            onSavePreferences={handleSavePreferences}
+            savingPreferences={savingPreferences}
+          />
+        )}
+
+        {activeTab === 'accounting' && (
+          <CostsAccountingSection
+            preferences={preferences}
+            onSavePreferences={handleSavePreferences}
+            savingPreferences={savingPreferences}
+          />
+        )}
 
         {/* ========================================================= */}
         {/* TAB 1: SHAPES                                             */}

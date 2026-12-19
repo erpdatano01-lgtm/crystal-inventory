@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS shop_settings (
   low_stock_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
   barcode_printed JSONB NOT NULL DEFAULT '{}'::jsonb,
   campaigns JSONB NOT NULL DEFAULT '[]'::jsonb,
+  preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

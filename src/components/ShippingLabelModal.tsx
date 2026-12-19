@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { Order, SALES_CHANNELS_CONFIG } from '@/types';
 import { encodeCode128B, generateBarcodeSvgString } from '@/lib/barcodeGenerator';
@@ -44,6 +44,19 @@ export default function ShippingLabelModal({
   const [qrMode, setQrMode] = useState<QrPayloadMode>('order_no');
   const [senderPhone, setSenderPhone] = useState('08x-xxx-xxxx');
   const [isDownloading, setIsDownloading] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/settings', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const prefs = data?.preferences;
+        if (!prefs) return;
+        if (prefs.senderPhone) setSenderPhone(prefs.senderPhone);
+        if (prefs.defaultLabelFormat) setLabelFormat(prefs.defaultLabelFormat);
+        if (prefs.defaultQrMode) setQrMode(prefs.defaultQrMode);
+      })
+      .catch(() => {});
+  }, []);
 
   const encodedOrderBarcode = useMemo(() => {
     if (!order) return null;

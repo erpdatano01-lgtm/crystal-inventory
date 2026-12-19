@@ -37,7 +37,7 @@ export async function GET() {
 // POST: create a new stock lot
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireShopSession();
+    const auth = await requireShopSession({ requireActivePlan: true });
     if (auth.errorResponse) return auth.errorResponse;
     const { shopId } = auth.session;
 

@@ -227,9 +227,17 @@ export default function Navbar() {
         {/* Brand Header */}
         <div className="px-5 py-5 border-b border-zinc-100">
           <Link href="/" className="flex items-center gap-3 group">
-            <div className="w-9 h-9 rounded-xl bg-zinc-900 text-white flex items-center justify-center shrink-0">
-              <Gem className="w-4 h-4" />
-            </div>
+            {shop?.logo_url ? (
+              <img
+                src={shop.logo_url}
+                alt={shopName}
+                className="w-9 h-9 rounded-xl object-cover border border-zinc-200 shrink-0 bg-white"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-zinc-900 text-white flex items-center justify-center shrink-0">
+                <Gem className="w-4 h-4" />
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <h1 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
                 {shopName}
@@ -382,9 +390,17 @@ export default function Navbar() {
       {/* ========================================================= */}
       <header className="md:hidden fixed top-0 left-0 right-0 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] bg-white/95 backdrop-blur border-b border-zinc-200 z-40 px-4 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-zinc-900 text-white flex items-center justify-center">
-            <Gem className="w-4 h-4" />
-          </div>
+          {shop?.logo_url ? (
+            <img
+              src={shop.logo_url}
+              alt={shopName}
+              className="w-8 h-8 rounded-xl object-cover border border-zinc-200 shrink-0 bg-white"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-xl bg-zinc-900 text-white flex items-center justify-center">
+              <Gem className="w-4 h-4" />
+            </div>
+          )}
           <div>
             <div className="flex items-center gap-1">
               <h1 className="text-sm font-black text-slate-900 truncate max-w-[140px]">
