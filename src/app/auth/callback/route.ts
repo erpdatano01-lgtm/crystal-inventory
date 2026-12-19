@@ -13,14 +13,20 @@ export async function GET(request: NextRequest) {
   const nextPath = rawNext.startsWith('/') ? rawNext : '/products';
 
   if (!code) {
-    return NextResponse.redirect(`${origin}/login?error=missing_code`);
+    const providerError = searchParams.get('error_description') || searchParams.get('error') || 'missing_code';
+    return NextResponse.redirect(
+      `${origin}/login?error=missing_code&error_description=${encodeURIComponent(providerError)}`
+    );
   }
 
   const supabase = createSupabaseServerClient();
   const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
   if (error || !data.user) {
-    return NextResponse.redirect(`${origin}/login?error=auth_failed`);
+    const reason = error?.message || 'exchange_failed';
+    return NextResponse.redirect(
+      `${origin}/login?error=auth_failed&error_description=${encodeURIComponent(reason)}`
+    );
   }
 
   // Auto-link vividacrystal@gmail.com to existing Vivida Crystal shop if applicable

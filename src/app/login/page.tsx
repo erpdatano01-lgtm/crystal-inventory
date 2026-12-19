@@ -46,6 +46,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const nextPath = searchParams.get('next') || '/products';
   const queryError = searchParams.get('error');
+  const queryErrorDesc = searchParams.get('error_description');
 
   const [tab, setTab] = useState<AuthTab>('signin');
   const [email, setEmail] = useState('');
@@ -55,7 +56,9 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(
-    queryError ? 'การยืนยันตัวตนไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' : null
+    queryError
+      ? `การยืนยันตัวตนไม่สำเร็จ (${queryErrorDesc || queryError}) กรุณาลองใหม่อีกครั้ง`
+      : null
   );
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
