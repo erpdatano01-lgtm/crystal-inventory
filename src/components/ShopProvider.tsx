@@ -15,6 +15,7 @@ interface ShopContextValue {
   role: ShopRole | null;
   shops: ShopWithRole[];
   userEmail: string | null;
+  isSuperAdmin: boolean;
   authMode: 'supabase' | 'passcode' | null;
   loading: boolean;
   refreshShop: () => Promise<void>;
@@ -28,6 +29,7 @@ const ShopContext = createContext<ShopContextValue>({
   role: null,
   shops: [],
   userEmail: null,
+  isSuperAdmin: false,
   authMode: null,
   loading: true,
   refreshShop: async () => {},
@@ -40,6 +42,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<ShopRole | null>(null);
   const [shops, setShops] = useState<ShopWithRole[]>([]);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [authMode, setAuthMode] = useState<'supabase' | 'passcode' | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -51,6 +54,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         setRole(null);
         setShops([]);
         setUserEmail(null);
+        setIsSuperAdmin(false);
         setAuthMode(null);
         return;
       }
@@ -59,6 +63,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setRole(data.role || null);
       setShops(Array.isArray(data.shops) ? data.shops : []);
       setUserEmail(data.userEmail || null);
+      setIsSuperAdmin(Boolean(data.isSuperAdmin));
       setAuthMode(data.authMode || null);
     } catch {
       // Ignore transient network errors
@@ -107,6 +112,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         role,
         shops,
         userEmail,
+        isSuperAdmin,
         authMode,
         loading,
         refreshShop,

@@ -39,6 +39,7 @@ interface NavItem {
   badge?: string;
   icon: LucideIcon;
   isSubItem?: boolean;
+  superAdminOnly?: boolean;
 }
 
 interface NavSection {
@@ -48,7 +49,7 @@ interface NavSection {
 
 export default function Navbar() {
   const pathname = usePathname();
-  const { shopName, shops, shop, role, switchShop, logout, userEmail } = useShop();
+  const { shopName, shops, shop, role, switchShop, logout, userEmail, isSuperAdmin } = useShop();
   const [mounted, setMounted] = useState(false);
   const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -91,16 +92,15 @@ export default function Navbar() {
           mobileLabel: 'รับเข้า',
           sublabel: 'ลงทะเบียน & บาร์โค้ด',
           icon: PlusCircle,
-          isSubItem: true,
         },
         {
           href: '/measure',
-          label: 'วัดขนาดหินด้วยกล้อง',
+          label: 'วัดขนาดด้วยกล้อง',
           mobileLabel: 'วัดขนาด',
           sublabel: 'อยู่ระหว่างพัฒนา (Prototype)',
-          badge: 'ยังไม่พร้อม',
+          badge: 'Beta',
           icon: Ruler,
-          isSubItem: true,
+          superAdminOnly: true,
         },
         {
           href: '/stone-freebies',
@@ -184,6 +184,12 @@ export default function Navbar() {
     .map((section) => ({
       ...section,
       items: section.items.filter((item) => {
+        if (item.superAdminOnly && !isSuperAdmin) {
+          return false;
+        }
+        if (isSuperAdmin) {
+          return true;
+        }
         if (role && role !== 'owner') {
           if (item.href === '/expenses' || item.href === '/expenses/intake') {
             return false;
@@ -231,9 +237,16 @@ export default function Navbar() {
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <h1 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
-                {shopName}
-              </h1>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
+                  {shopName}
+                </h1>
+                {isSuperAdmin && (
+                  <span className="text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-zinc-900 text-white shrink-0">
+                    Admin
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-zinc-400 truncate">
                 {userEmail || 'คลังหิน & บัญชี'}
               </p>

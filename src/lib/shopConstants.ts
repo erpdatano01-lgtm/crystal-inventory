@@ -9,6 +9,18 @@ export const DEFAULT_OWNER_EMAIL = (
   .trim()
   .toLowerCase();
 
+export const SUPER_ADMIN_EMAILS = (
+  process.env.SUPER_ADMIN_EMAILS || 'erpdatano.01@gmail.com'
+)
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return SUPER_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
+
 export const DEFAULT_SHOP_PREFERENCES: ShopPreferences = {
   senderPhone: '08x-xxx-xxxx',
   senderAddress: '',

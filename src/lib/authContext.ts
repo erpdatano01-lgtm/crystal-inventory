@@ -8,6 +8,7 @@ import {
   DEFAULT_SHOP_ID,
   DEFAULT_SHOP_NAME,
   DEFAULT_SHOP_SLUG,
+  isSuperAdminEmail,
 } from '@/lib/shopConstants';
 import { Shop, ShopRole } from '@/types';
 import { getShopPlanStatus } from '@/lib/planConfig';
@@ -18,6 +19,7 @@ export interface ActiveShopContext {
   authMode: 'supabase' | 'passcode';
   userId: string | null;
   userEmail: string | null;
+  isSuperAdmin: boolean;
   shop: Shop | null;
   shopId: string | null;
   role: ShopRole | null;
@@ -42,7 +44,10 @@ export async function ensureDefaultOwnerMembership(
   userEmail?: string | null
 ): Promise<boolean> {
   if (!supabaseAdmin || !userEmail) return false;
-  if (userEmail.trim().toLowerCase() !== DEFAULT_OWNER_EMAIL) return false;
+  const normalized = userEmail.trim().toLowerCase();
+  if (normalized !== DEFAULT_OWNER_EMAIL && !isSuperAdminEmail(normalized)) {
+    return false;
+  }
 
   const { data: existing } = await supabaseAdmin
     .from('shop_members')
@@ -82,21 +87,36 @@ export async function getActiveShopContext(): Promise<ActiveShopContext | null> 
     } = await supabase.auth.getUser();
 
     if (user && supabaseAdmin) {
+      const isSuperAdmin = isSuperAdminEmail(user.email);
       await ensureDefaultOwnerMembership(user.id, user.email);
 
-      const { data: memberships } = await supabaseAdmin
-        .from('shop_members')
-        .select('role, shop:shops(*)')
-        .eq('user_id', user.id);
+      let shops: Array<Shop & { role: ShopRole }> = [];
 
-      const shops: Array<Shop & { role: ShopRole }> = (memberships || [])
-        .map((m: Record<string, unknown>) => {
-          const shopObj = m.shop as Shop | null;
-          const roleVal = m.role as ShopRole;
-          if (!shopObj) return null;
-          return { ...shopObj, role: roleVal };
-        })
-        .filter((item): item is Shop & { role: ShopRole } => item !== null);
+      if (isSuperAdmin) {
+        const { data: allShops } = await supabaseAdmin
+          .from('shops')
+          .select('*')
+          .order('created_at', { ascending: true });
+
+        shops = ((allShops || []) as Shop[]).map((s) => ({
+          ...s,
+          role: 'owner' as ShopRole,
+        }));
+      } else {
+        const { data: memberships } = await supabaseAdmin
+          .from('shop_members')
+          .select('role, shop:shops(*)')
+          .eq('user_id', user.id);
+
+        shops = (memberships || [])
+          .map((m: Record<string, unknown>) => {
+            const shopObj = m.shop as Shop | null;
+            const roleVal = m.role as ShopRole;
+            if (!shopObj) return null;
+            return { ...shopObj, role: roleVal };
+          })
+          .filter((item): item is Shop & { role: ShopRole } => item !== null);
+      }
 
       const active =
         shops.find((s) => s.id === preferredShopId) ?? shops[0] ?? null;
@@ -105,6 +125,7 @@ export async function getActiveShopContext(): Promise<ActiveShopContext | null> 
         authMode: 'supabase',
         userId: user.id,
         userEmail: user.email ?? null,
+        isSuperAdmin,
         shop: active,
         shopId: active?.id ?? null,
         role: active?.role ?? null,
@@ -131,6 +152,7 @@ export async function getActiveShopContext(): Promise<ActiveShopContext | null> 
       authMode: 'passcode',
       userId: null,
       userEmail: null,
+      isSuperAdmin: false,
       shop: defaultShop,
       shopId: defaultShop.id,
       role: 'owner',
@@ -179,7 +201,7 @@ export async function requireShopSession(options?: {
       ),
     };
   }
-  if (options?.requireActivePlan) {
+  if (options?.requireActivePlan && !ctx.isSuperAdmin) {
     const planStatus = getShopPlanStatus(ctx.shop);
     if (planStatus.isExpired) {
       return {
