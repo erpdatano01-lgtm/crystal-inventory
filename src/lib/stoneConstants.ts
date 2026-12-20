@@ -151,7 +151,7 @@ export const DEFAULT_STONE_TYPES: StoneTypeItem[] = [
   { id: 'Rhodochrosite', code: 'RHC', label: 'Rhodochrosite (โรโดโครไซต์)', group: 'Collector Minerals', isDefault: true },
   { id: 'Rhodonite', code: 'RHN', label: 'Rhodonite (โรโดไนต์)', group: 'Collector Minerals', isDefault: true },
   { id: 'Selenite', code: 'SEL', label: 'Selenite (เซเลไนต์)', group: 'Collector Minerals', isDefault: true },
-  { id: 'Serpentine', code: 'SER', label: 'Serpentine (เซอร์เพนทีน)', group: 'Collector Minerals', isDefault: true },
+  { id: 'Serpentine', code: 'SRP', label: 'Serpentine (เซอร์เพนทีน)', group: 'Collector Minerals', isDefault: true },
   { id: 'Unakite', code: 'UNA', label: 'Unakite (ยูนาไคต์)', group: 'Collector Minerals', isDefault: true },
   { id: 'Zoisite', code: 'ZOI', label: 'Zoisite (ซอยไซต์ / รูบี้ซอยไซต์)', group: 'Collector Minerals', isDefault: true },
 
@@ -257,13 +257,23 @@ export function mergeDefaultStoneTypes(savedStones: StoneTypeItem[]): StoneTypeI
   for (const def of DEFAULT_STONE_TYPES) {
     const key = def.id.toLowerCase();
     if (!byId.has(key)) {
-      let code = def.code;
-      if (usedCodes.has(code.toUpperCase())) {
-        // Keep unique if user already claimed the code for a custom stone
-        code = def.code;
+      let code = def.code.toUpperCase();
+      if (usedCodes.has(code)) {
+        // Pick a guaranteed non-colliding 3-char code so existing shop SKUs are never shadowed
+        const letters = def.id.toUpperCase().replace(/[^A-Z]/g, '');
+        const prefix = (letters.slice(0, 2) || 'CR').padEnd(2, 'X');
+        let resolved: string | null = null;
+        for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+          const candidate = `${prefix}${ch}`;
+          if (!usedCodes.has(candidate)) {
+            resolved = candidate;
+            break;
+          }
+        }
+        code = resolved || `${def.code.slice(0, 2)}9`;
       }
-      usedCodes.add(code.toUpperCase());
-      byId.set(key, { ...def });
+      usedCodes.add(code);
+      byId.set(key, { ...def, code });
     }
   }
 
