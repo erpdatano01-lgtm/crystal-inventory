@@ -310,6 +310,20 @@ export default function PackingPage() {
     return () => ro.disconnect();
   }, [isFullscreenStage, aspectRatio]);
 
+  // Silent auto-cleanup of expired packing clips (runs at most once per 24h)
+  useEffect(() => {
+    try {
+      const key = 'crystal_packing_autoclean_ts';
+      const last = Number(localStorage.getItem(key) || '0');
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      if (Date.now() - last < oneDayMs) return;
+      localStorage.setItem(key, String(Date.now()));
+      fetch('/api/packing/cleanup', { method: 'POST' }).catch(() => {});
+    } catch {
+      // Ignore storage/network errors
+    }
+  }, []);
+
   // Close fullscreen stage with Escape key
   useEffect(() => {
     if (!isFullscreenStage) return;

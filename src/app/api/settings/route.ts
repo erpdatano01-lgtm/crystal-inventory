@@ -51,6 +51,10 @@ function sanitizePreferences(raw: unknown, fallback: ShopPreferences = DEFAULT_S
     markupPresets: markups.length > 0 ? markups : fallback.markupPresets,
     defaultPackagingCost: r.defaultPackagingCost !== undefined && Number.isFinite(Number(r.defaultPackagingCost)) ? Math.max(0, Number(r.defaultPackagingCost)) : fallback.defaultPackagingCost,
     defaultLowStockThreshold: r.defaultLowStockThreshold !== undefined && Number.isFinite(Number(r.defaultLowStockThreshold)) ? Math.max(0, Math.round(Number(r.defaultLowStockThreshold))) : fallback.defaultLowStockThreshold,
+    packingVideoRetentionDays:
+      r.packingVideoRetentionDays !== undefined && Number.isFinite(Number(r.packingVideoRetentionDays))
+        ? Math.max(0, Math.min(365, Math.round(Number(r.packingVideoRetentionDays))))
+        : fallback.packingVideoRetentionDays,
   };
 }
 

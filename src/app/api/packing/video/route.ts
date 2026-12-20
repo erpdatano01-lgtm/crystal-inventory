@@ -27,7 +27,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid videoUrl' }, { status: 400 });
     }
 
-    if (!pathName.startsWith('packing/')) {
+    if (!pathName.startsWith('packing/') && !/^shops\/[^/]+\/packing\//.test(pathName)) {
       return NextResponse.json(
         { error: 'Only packing/ video objects can be deleted through this endpoint' },
         { status: 400 }

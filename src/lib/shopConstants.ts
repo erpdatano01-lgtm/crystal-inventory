@@ -37,4 +37,5 @@ export const DEFAULT_SHOP_PREFERENCES: ShopPreferences = {
   markupPresets: [2, 2.5, 3],
   defaultPackagingCost: 25,
   defaultLowStockThreshold: 5,
+  packingVideoRetentionDays: 60,
 };

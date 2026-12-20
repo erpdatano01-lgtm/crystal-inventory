@@ -43,6 +43,7 @@ export interface ShopPreferences {
   markupPresets: number[];
   defaultPackagingCost: number;
   defaultLowStockThreshold: number;
+  packingVideoRetentionDays?: number;
 }
 
 export interface ShopSettingsRecord {

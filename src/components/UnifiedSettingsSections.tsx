@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   Package,
   Landmark,
+  Video,
 } from 'lucide-react';
 import { ShopPreferences, SALES_CHANNELS_CONFIG, SalesChannel } from '@/types';
 import { DEFAULT_SHOP_PREFERENCES } from '@/lib/shopConstants';
@@ -236,6 +237,50 @@ export function SalesShippingSection({
 }: PreferencesSectionProps) {
   const [form, setForm] = useState<ShopPreferences>(preferences);
   const [msg, setMsg] = useState<string | null>(null);
+  const [cleanupStats, setCleanupStats] = useState<{
+    totalClips: number;
+    expiredClips: number;
+    storageUsedMb: number;
+    quotaLabel: string;
+  } | null>(null);
+  const [cleaningNow, setCleaningNow] = useState(false);
+
+  const loadCleanupStats = () => {
+    fetch('/api/packing/cleanup', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.totalClips === 'number') setCleanupStats(d);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadCleanupStats();
+  }, []);
+
+  const handleCleanupNow = async () => {
+    setCleaningNow(true);
+    setMsg(null);
+    try {
+      const days = form.packingVideoRetentionDays ?? 60;
+      const res = await fetch('/api/packing/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retentionDays: days }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setMsg(
+          data.deletedCount > 0
+            ? `ลบคลิปแพ็กของที่เก่ากว่า ${days} วันออกแล้ว ${data.deletedCount} คลิป`
+            : 'ยังไม่มีคลิปแพ็กของที่ครบกำหนดลบ'
+        );
+        loadCleanupStats();
+      }
+    } finally {
+      setCleaningNow(false);
+    }
+  };
 
   useEffect(() => {
     setForm(preferences);
@@ -415,6 +460,55 @@ export function SalesShippingSection({
               className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
             />
           </div>
+        </div>
+
+        {/* Auto-cleanup old packing videos */}
+        <div className="md:col-span-2 pt-3 border-t border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+              <Video className="w-4 h-4 text-purple-600" />
+              <span>ระบบลบคลิปแพ็กของเก่าอัตโนมัติ (ประหยัดพื้นที่ Cloud)</span>
+            </div>
+            {cleanupStats && (
+              <span className="text-[11px] font-medium text-slate-500">
+                มี {cleanupStats.totalClips} คลิป • ครบกำหนดลบ {cleanupStats.expiredClips} คลิป
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <select
+              value={form.packingVideoRetentionDays ?? 60}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  packingVideoRetentionDays: Number(e.target.value),
+                })
+              }
+              className="flex-1 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+            >
+              <option value={14}>เก็บไว้ 14 วัน แล้วลบคลิปอัตโนมัติ</option>
+              <option value={30}>เก็บไว้ 30 วัน แล้วลบคลิปอัตโนมัติ</option>
+              <option value={60}>เก็บไว้ 60 วัน แล้วลบคลิปอัตโนมัติ (แนะนำ)</option>
+              <option value={90}>เก็บไว้ 90 วัน แล้วลบคลิปอัตโนมัติ</option>
+              <option value={0}>เก็บถาวร (ไม่ลบคลิปอัตโนมัติ)</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleCleanupNow}
+              disabled={cleaningNow || (form.packingVideoRetentionDays ?? 60) <= 0}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-semibold text-slate-700 cursor-pointer transition"
+            >
+              {cleaningNow ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+              )}
+              <span>ล้างคลิปเก่าตอนนี้</span>
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            ระบบจะลบเฉพาะไฟล์วิดีโอแพ็กของที่เก่าเกินกำหนดเพื่อคืนพื้นที่ Cloud โดยข้อมูลบิลและรูปสินค้ายังคงอยู่ครบถ้วน
+          </p>
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Loader2,
   Building2,
+  HardDrive,
 } from 'lucide-react';
 import { useShop } from '@/components/ShopProvider';
 import { createSupabaseBrowserClient } from '@/lib/supabaseBrowser';
@@ -27,6 +28,23 @@ export default function AccountSection() {
   const [savingPassword, setSavingPassword] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [storageInfo, setStorageInfo] = useState<{
+    storageUsedMb: number;
+    quotaMb: number;
+    quotaLabel: string;
+    totalClips: number;
+    expiredClips: number;
+    retentionDays: number;
+  } | null>(null);
+
+  useEffect(() => {
+    fetch('/api/packing/cleanup', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.quotaMb === 'number') setStorageInfo(d);
+      })
+      .catch(() => {});
+  }, [shop?.id]);
 
   useEffect(() => {
     if (authMode !== 'supabase') return;
@@ -176,6 +194,44 @@ export default function AccountSection() {
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {storageInfo && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                <HardDrive className="w-3.5 h-3.5 text-slate-500" />
+                <span>พื้นที่จัดเก็บรูป &amp; วิดีโอ (Cloud Storage)</span>
+              </span>
+              <span className="font-mono font-bold text-slate-900">
+                {storageInfo.storageUsedMb >= 1024
+                  ? `${(storageInfo.storageUsedMb / 1024).toFixed(2)} GB`
+                  : `${storageInfo.storageUsedMb.toFixed(1)} MB`}{' '}
+                / {storageInfo.quotaLabel}
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  storageInfo.storageUsedMb / Math.max(1, storageInfo.quotaMb) > 0.85
+                    ? 'bg-rose-500'
+                    : 'bg-zinc-900'
+                }`}
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.max(2, (storageInfo.storageUsedMb / Math.max(1, storageInfo.quotaMb)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              คลิปแพ็กของในคลัง: {storageInfo.totalClips} คลิป •{' '}
+              {storageInfo.retentionDays > 0
+                ? `ลบคลิปแพ็กของเก่าอัตโนมัติทุก ${storageInfo.retentionDays} วัน (ตั้งค่าได้ที่หมวด การขาย & จัดส่ง)`
+                : 'ปิดการลบคลิปอัตโนมัติ'}
+            </p>
           </div>
         )}
       </div>
