@@ -5,11 +5,23 @@ import {
   StoneTypeItem,
   DEFAULT_STONE_SHAPES,
   DEFAULT_STONE_TYPES,
+  STONE_GROUP_LABELS,
   sortAlphabetically,
+  groupStoneTypes,
+  inferStoneGroup,
+  mergeDefaultStoneTypes,
 } from './stoneConstants';
 
 export type { StoneShapeItem, StoneTypeItem };
-export { DEFAULT_STONE_SHAPES, DEFAULT_STONE_TYPES, sortAlphabetically };
+export {
+  DEFAULT_STONE_SHAPES,
+  DEFAULT_STONE_TYPES,
+  STONE_GROUP_LABELS,
+  sortAlphabetically,
+  groupStoneTypes,
+  inferStoneGroup,
+  mergeDefaultStoneTypes,
+};
 
 const LS_SHAPES_KEY = 'vivida_custom_shapes_v1';
 const LS_STONES_KEY = 'vivida_custom_stones_v1';
@@ -447,10 +459,11 @@ export function getStoneTypes(): StoneTypeItem[] {
         }
         return item;
       });
-      if (migrated) {
-        localStorage.setItem(LS_STONES_KEY, JSON.stringify(sortAlphabetically(updated)));
+      const merged = mergeDefaultStoneTypes(updated);
+      if (migrated || merged.length !== updated.length) {
+        localStorage.setItem(LS_STONES_KEY, JSON.stringify(merged));
       }
-      return sortAlphabetically(updated);
+      return merged;
     }
   } catch (e) {
     console.warn('Error reading stone types from localStorage:', e);

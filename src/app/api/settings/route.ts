@@ -10,6 +10,7 @@ import {
   DEFAULT_STONE_TYPES,
   StoneShapeItem,
   StoneTypeItem,
+  mergeDefaultStoneTypes,
   sortAlphabetically,
 } from '@/lib/stoneConstants';
 
@@ -84,7 +85,7 @@ function sanitizeShapes(shapes: StoneShapeItem[]): StoneShapeItem[] {
 }
 
 function sanitizeStones(stones: StoneTypeItem[]): StoneTypeItem[] {
-  return stones.map((s) => {
+  const cleaned = stones.map((s) => {
     if (
       s.id.toLowerCase() === 'bloodston' ||
       s.label.toLowerCase().includes('bloodston')
@@ -93,6 +94,7 @@ function sanitizeStones(stones: StoneTypeItem[]): StoneTypeItem[] {
         id: 'Bloodstone',
         code: s.code || 'BLO',
         label: 'Bloodstone (บลัดสโตน)',
+        group: 'Collector Minerals',
         isDefault: s.isDefault ?? false,
       };
     }
@@ -105,11 +107,13 @@ function sanitizeStones(stones: StoneTypeItem[]): StoneTypeItem[] {
         id: 'Chinese Writing Stone',
         code: 'CWS',
         label: 'Chinese Writing Stone (หินอักษรจีน / หินตัวหนังสือจีน)',
+        group: 'Collector Minerals',
         isDefault: false,
       };
     }
     return s;
   });
+  return mergeDefaultStoneTypes(cleaned);
 }
 
 async function loadLegacyR2Settings(): Promise<CachedShopSettings | null> {

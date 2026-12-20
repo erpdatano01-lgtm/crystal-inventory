@@ -32,6 +32,7 @@ import {
   getStoneTypes,
   saveStoneTypes,
   fetchCloudSettings,
+  groupStoneTypes,
 } from '@/lib/settingsService';
 import StoneTypeCombobox from '@/components/StoneTypeCombobox';
 import {
@@ -939,10 +940,14 @@ export default function NewProductPage() {
                   className="w-full h-10 px-3 text-xs sm:text-sm bg-white border border-zinc-200 rounded-xl outline-none focus:border-zinc-900"
                 >
                   <option value="">คละชนิด / ใส่ทีหลัง</option>
-                  {stones.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.label}
-                    </option>
+                  {groupStoneTypes(stones).map((g) => (
+                    <optgroup key={g.group} label={g.label}>
+                      {g.items.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>

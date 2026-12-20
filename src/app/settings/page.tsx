@@ -83,6 +83,7 @@ import {
   saveStoneTypes,
   resetStoneTypes,
   suggestAbbreviation,
+  groupStoneTypes,
   getHideCostPreference,
   setHideCostPreference,
   fetchCloudSettings,
@@ -1345,10 +1346,14 @@ export default function SettingsPage() {
                   onChange={(e) => setTestStoneId(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 font-semibold"
                 >
-                  {stones.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      [{st.code}] {st.label}
-                    </option>
+                  {groupStoneTypes(stones).map((g) => (
+                    <optgroup key={g.group} label={g.label}>
+                      {g.items.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          [{st.code}] {st.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>

@@ -5,6 +5,7 @@ import { Product, StockLot } from '@/types';
 import {
   StoneShapeItem,
   StoneTypeItem,
+  groupStoneTypes,
 } from '@/lib/settingsService';
 import {
   buildAutoProductName,
@@ -651,10 +652,14 @@ export default function PrepQuickFillSheet({
           className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 outline-none focus:ring-2 focus:ring-purple-500"
         >
           <option value="">-- ชนิดหิน --</option>
-          {stones.map((st) => (
-            <option key={st.id} value={st.id}>
-              {st.label} [{st.code}]
-            </option>
+          {groupStoneTypes(stones).map((g) => (
+            <optgroup key={g.group} label={g.label}>
+              {g.items.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label} [{st.code}]
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
 
@@ -856,10 +861,14 @@ export default function PrepQuickFillSheet({
                         onChange={(e) => updateRow(row.id, { stoneType: e.target.value }, true)}
                         className="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500 outline-none"
                       >
-                        {stones.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            {st.label} [{st.code}]
-                          </option>
+                        {groupStoneTypes(stones).map((g) => (
+                          <optgroup key={g.group} label={g.label}>
+                            {g.items.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.label} [{st.code}]
+                              </option>
+                            ))}
+                          </optgroup>
                         ))}
                       </select>
                     </td>

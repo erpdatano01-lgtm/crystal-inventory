@@ -1,7 +1,13 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { StoneTypeItem, suggestAbbreviation } from '@/lib/settingsService';
+import {
+  StoneTypeItem,
+  STONE_GROUP_LABELS,
+  groupStoneTypes,
+  inferStoneGroup,
+  suggestAbbreviation,
+} from '@/lib/settingsService';
 import { Gem, Search, ChevronDown, Check, Plus, X, Sparkles } from 'lucide-react';
 
 export interface StoneTypeComboboxProps {
@@ -40,17 +46,26 @@ export default function StoneTypeCombobox({
     ) || null;
   }, [stones, value]);
 
-  // Filter stones based on user input (checks English ID, Thai Label, and SKU Code)
+  // Filter stones based on user input (checks English ID, Thai Label, SKU Code, and Group)
   const filteredStones = useMemo(() => {
     if (!searchQuery.trim()) return stones;
     const q = searchQuery.toLowerCase().trim();
     return stones.filter((s) => {
+      const grp = inferStoneGroup(s);
+      const grpLabel = STONE_GROUP_LABELS[grp] || grp;
       const matchId = s.id.toLowerCase().includes(q);
       const matchLabel = s.label.toLowerCase().includes(q);
       const matchCode = s.code.toLowerCase().includes(q);
-      return matchId || matchLabel || matchCode;
+      const matchGroup = grp.toLowerCase().includes(q) || grpLabel.toLowerCase().includes(q);
+      return matchId || matchLabel || matchCode || matchGroup;
     });
   }, [stones, searchQuery]);
+
+  const groupedStones = useMemo(() => groupStoneTypes(filteredStones), [filteredStones]);
+  const orderedFilteredStones = useMemo(
+    () => groupedStones.flatMap((g) => g.items),
+    [groupedStones]
+  );
 
   // Check if search query exactly matches an existing stone
   const exactMatch = useMemo(() => {
@@ -68,7 +83,7 @@ export default function StoneTypeCombobox({
   const canAddNew = Boolean(searchQuery.trim().length >= 2 && !exactMatch);
 
   // Total items in list (filtered stones + 1 if can add new)
-  const totalOptions = filteredStones.length + (canAddNew ? 1 : 0);
+  const totalOptions = orderedFilteredStones.length + (canAddNew ? 1 : 0);
 
   // Click outside listener to close dropdown
   useEffect(() => {
@@ -121,6 +136,7 @@ export default function StoneTypeCombobox({
       id: cleanId,
       code: suggestedCode,
       label: `${cleanId} (${raw})`,
+      group: inferStoneGroup({ id: cleanId, label: `${cleanId} (${raw})` }),
     };
 
     onAddNewStone?.(newStone);
@@ -147,13 +163,13 @@ export default function StoneTypeCombobox({
       setHighlightIndex((prev) => (prev > 0 ? prev - 1 : totalOptions - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (highlightIndex >= 0 && highlightIndex < filteredStones.length) {
-        handleSelectStone(filteredStones[highlightIndex]);
-      } else if (highlightIndex === filteredStones.length && canAddNew) {
+      if (highlightIndex >= 0 && highlightIndex < orderedFilteredStones.length) {
+        handleSelectStone(orderedFilteredStones[highlightIndex]);
+      } else if (highlightIndex === orderedFilteredStones.length && canAddNew) {
         handleAddNewStone();
-      } else if (filteredStones.length === 1) {
-        handleSelectStone(filteredStones[0]);
-      } else if (canAddNew && filteredStones.length === 0) {
+      } else if (orderedFilteredStones.length === 1) {
+        handleSelectStone(orderedFilteredStones[0]);
+      } else if (canAddNew && orderedFilteredStones.length === 0) {
         handleAddNewStone();
       }
     } else if (e.key === 'Escape') {
@@ -258,61 +274,77 @@ export default function StoneTypeCombobox({
             </span>
           </div>
 
-          {/* List Options */}
+          {/* List Options (Grouped by Stone Family) */}
           <div
             ref={listRef}
-            className="max-h-64 overflow-y-auto divide-y divide-slate-100 py-1"
+            className="max-h-72 overflow-y-auto py-1"
           >
-            {filteredStones.map((stone, idx) => {
-              const isSelected =
-                selectedStone?.id === stone.id ||
-                value.toLowerCase().trim() === stone.id.toLowerCase();
-              const isHighlighted = highlightIndex === idx;
-
-              return (
-                <div
-                  key={stone.id}
-                  onClick={() => handleSelectStone(stone)}
-                  onMouseEnter={() => setHighlightIndex(idx)}
-                  className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between text-xs transition ${
-                    isHighlighted
-                      ? 'bg-purple-100/70 text-purple-950 font-bold'
-                      : isSelected
-                      ? 'bg-purple-50 text-purple-900 font-semibold'
-                      : 'hover:bg-slate-50 text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                    <div
-                      className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold ${
-                        isSelected
-                          ? 'bg-purple-600 text-white'
-                          : 'bg-purple-100 text-purple-700'
-                      }`}
-                    >
-                      {stone.code.slice(0, 2)}
-                    </div>
-                    <div className="truncate">
-                      <span className="font-semibold text-slate-900 block truncate">
-                        {stone.label}
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        ID: {stone.id}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                      [{stone.code}]
+            {(() => {
+              let runningIdx = 0;
+              return groupedStones.map((groupSection) => (
+                <div key={groupSection.group}>
+                  <div className="px-3.5 py-1.5 bg-slate-50/95 border-y border-slate-100 flex items-center justify-between text-[10px] font-bold tracking-wide text-purple-800 sticky top-0 z-10 backdrop-blur-sm">
+                    <span>{groupSection.label}</span>
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      {groupSection.items.length}
                     </span>
-                    {isSelected && (
-                      <Check className="w-4 h-4 text-purple-600 shrink-0 font-bold" />
-                    )}
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {groupSection.items.map((stone) => {
+                      const idx = runningIdx++;
+                      const isSelected =
+                        selectedStone?.id === stone.id ||
+                        value.toLowerCase().trim() === stone.id.toLowerCase();
+                      const isHighlighted = highlightIndex === idx;
+
+                      return (
+                        <div
+                          key={stone.id}
+                          onClick={() => handleSelectStone(stone)}
+                          onMouseEnter={() => setHighlightIndex(idx)}
+                          className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between text-xs transition ${
+                            isHighlighted
+                              ? 'bg-purple-100/70 text-purple-950 font-bold'
+                              : isSelected
+                              ? 'bg-purple-50 text-purple-900 font-semibold'
+                              : 'hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                            <div
+                              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold ${
+                                isSelected
+                                  ? 'bg-purple-600 text-white'
+                                  : 'bg-purple-100 text-purple-700'
+                              }`}
+                            >
+                              {stone.code.slice(0, 2)}
+                            </div>
+                            <div className="truncate">
+                              <span className="font-semibold text-slate-900 block truncate">
+                                {stone.label}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                ID: {stone.id}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[11px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                              [{stone.code}]
+                            </span>
+                            {isSelected && (
+                              <Check className="w-4 h-4 text-purple-600 shrink-0 font-bold" />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+              ));
+            })()}
 
             {/* Option to Add New Stone Type on the fly */}
             {canAddNew && (
