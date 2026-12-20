@@ -178,7 +178,7 @@ function LoginForm() {
     try {
       const supabase = createSupabaseBrowserClient();
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: `${window.location.origin}/auth/callback?next=/settings`,
+        redirectTo: `${window.location.origin}/auth/callback?next=/settings?tab=account`,
       });
       if (error) {
         setErrorMsg(error.message);
@@ -409,7 +409,7 @@ function LoginForm() {
                 <div className="relative flex-1">
                   <input
                     type={showPasscode ? 'text' : 'password'}
-                    inputMode="numeric"
+                    inputMode="text"
                     placeholder="รหัสผ่านร้านเดิม"
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import Navbar from '@/components/Navbar';
 import {
   AdCampaign,
   CAMPAIGN_COLORS_CONFIG,
@@ -54,6 +55,8 @@ export default function CampaignsPage() {
   const [adsPctInput, setAdsPctInput] = useState<string>('20');
   const [packCostInput, setPackCostInput] = useState<string>('25');
   const [savingCampaign, setSavingCampaign] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [recordedAdsIds, setRecordedAdsIds] = useState<Record<string, boolean>>({});
 
   // Create new campaign modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -211,6 +214,8 @@ export default function CampaignsPage() {
       if (res.ok) {
         const data = await res.json();
         setCampaigns(data.campaigns);
+        setSaveNotice('บันทึกค่าตั้งต้นชุดเรียบร้อยแล้ว');
+        setTimeout(() => setSaveNotice(null), 2500);
       }
     } catch (err) {
       console.error(err);
@@ -390,7 +395,9 @@ export default function CampaignsPage() {
         }),
       });
       if (res.ok) {
-        alert('บันทึกค่าโฆษณาลงหน้า /expenses เรียบร้อยแล้ว!');
+        setRecordedAdsIds((prev) => ({ ...prev, [activeCampaign.id]: true }));
+        setSaveNotice('บันทึกค่าโฆษณาลงหน้า /expenses เรียบร้อยแล้ว');
+        setTimeout(() => setSaveNotice(null), 3000);
       } else {
         alert('ไม่สามารถบันทึกค่าใช้จ่ายได้');
       }
@@ -404,6 +411,13 @@ export default function CampaignsPage() {
 
   return (
     <div className="min-h-screen bg-[#fafafa] pb-20 md:pl-64 pt-[calc(4rem+env(safe-area-inset-top))] md:pt-0">
+      <Navbar />
+      {saveNotice && (
+        <div className="fixed bottom-20 md:bottom-6 right-5 z-50 px-4 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-semibold shadow-lg flex items-center gap-2 animate-in fade-in duration-150">
+          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{saveNotice}</span>
+        </div>
+      )}
       <div className="max-w-7xl mx-auto px-5 sm:px-8 py-6 sm:py-8 space-y-5">
         {/* Minimal Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
@@ -422,6 +436,12 @@ export default function CampaignsPage() {
               className="px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium text-xs transition"
             >
               คลังหินทั้งหมด
+            </Link>
+            <Link
+              href="/orders"
+              className="px-3.5 py-2 rounded-xl bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium text-xs transition"
+            >
+              ไปหน้าเปิดบิล
             </Link>
             <button
               type="button"
@@ -592,11 +612,19 @@ export default function CampaignsPage() {
                         type="button"
                         onClick={handleRecordAdsExpense}
                         disabled={recordingExpense}
-                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-pink-50 hover:bg-pink-100 text-pink-700 border border-pink-200 text-xs font-bold transition"
+                        className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition ${
+                          recordedAdsIds[activeCampaign.id]
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-pink-50 hover:bg-pink-100 text-pink-700 border-pink-200'
+                        }`}
                       >
                         <Receipt className="w-3.5 h-3.5" />
                         <span>
-                          {recordingExpense ? 'กำลังบันทึก...' : 'ลงบิลค่า Ads ใน /expenses'}
+                          {recordingExpense
+                            ? 'กำลังบันทึก...'
+                            : recordedAdsIds[activeCampaign.id]
+                            ? 'บันทึกค่า Ads แล้ว (กดเพื่อลงเพิ่ม)'
+                            : 'ลงบิลค่า Ads ใน /expenses'}
                         </span>
                       </button>
 

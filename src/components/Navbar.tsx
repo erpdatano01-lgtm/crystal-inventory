@@ -207,7 +207,15 @@ export default function Navbar() {
     .filter((section) => section.items.length > 0);
 
   const navSections = visibleNavSections;
-  const flatNavLinks = navSections.flatMap((section) => section.items);
+  const canExportSheets = isSuperAdmin || !role || role === 'owner';
+
+  // Mobile bottom bar: keep <= 4 core destinations + 1 "เมนู" drawer trigger
+  const mobileBottomItems = [
+    { href: '/', label: 'ภาพรวม', icon: LayoutDashboard },
+    { href: '/products', label: 'คลังหิน', icon: PackageCheck },
+    { href: '/orders', label: 'เปิดบิล', icon: ShoppingBag },
+    { href: '/packing', label: 'แพ็กของ', icon: Video },
+  ];
 
   // Client-safe check based on NEXT_PUBLIC_ variables
   const isCloudConnected = Boolean(
@@ -352,19 +360,21 @@ export default function Navbar() {
             <span>Setting</span>
           </Link>
 
-          {/* Google Sheets Sync Button */}
-          <button
-            type="button"
-            onClick={() => setShowSheetsModal(true)}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-medium text-xs transition"
-            title="เชื่อมต่อ Google Sheets ดึงข้อมูลสด"
-          >
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-              <span>Google Sheets</span>
-            </div>
-            <span className="text-[10px] text-zinc-400 font-mono">SYNC</span>
-          </button>
+          {/* Google Sheets Sync Button (Owner / SuperAdmin only) */}
+          {canExportSheets && (
+            <button
+              type="button"
+              onClick={() => setShowSheetsModal(true)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50 font-medium text-xs transition"
+              title="เชื่อมต่อ Google Sheets ดึงข้อมูลสด"
+            >
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <span>Google Sheets</span>
+              </div>
+              <span className="text-[10px] text-zinc-400 font-mono">SYNC</span>
+            </button>
+          )}
 
           {/* Cloud Status Badge & Plan Link */}
           {mounted && (
@@ -424,33 +434,40 @@ export default function Navbar() {
             </div>
           )}
           <div>
-            <div className="flex items-center gap-1">
-              <h1 className="text-sm font-black text-slate-900 truncate max-w-[140px]">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-sm font-semibold text-zinc-900 truncate max-w-[140px]">
                 {shopName}
               </h1>
-              <span className="text-[8px] font-bold px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-800">
-                {shop?.plan ? shop.plan.toUpperCase() : 'PRO'}
-              </span>
+              {mounted && (
+                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
+                  {getShopPlanStatus(shop).planLabel}
+                </span>
+              )}
             </div>
-            <p className="text-[10px] text-slate-400 leading-tight">ระบบคลังหิน &amp; บัญชี</p>
+            <p className="text-[10px] text-zinc-400 leading-tight truncate max-w-[170px]">
+              {userEmail || 'คลังหิน & บัญชี'}
+            </p>
           </div>
         </Link>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowSheetsModal(true)}
-            className="p-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold"
-            title="Google Sheets"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          </button>
+          {canExportSheets && (
+            <button
+              type="button"
+              onClick={() => setShowSheetsModal(true)}
+              className="p-2 rounded-xl bg-zinc-100 text-zinc-700 border border-zinc-200 hover:bg-zinc-200 transition"
+              title="Google Sheets"
+              aria-label="Google Sheets"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="p-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
-            aria-label="Open Menu"
+            className="p-2 rounded-xl bg-zinc-100 text-zinc-700 hover:bg-zinc-200 transition"
+            aria-label="เปิดเมนู"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -469,29 +486,56 @@ export default function Navbar() {
             onClick={(e) => e.stopPropagation()}
             className="w-72 max-w-[85%] bg-white h-full shadow-2xl flex flex-col p-5 space-y-4 animate-in slide-in-from-left duration-200"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <Gem className="w-5 h-5 text-purple-600" />
-                <span className="font-black text-slate-900">Vivida Crystal</span>
+            <div className="pb-3 border-b border-zinc-100 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {shop?.logo_url ? (
+                    <img
+                      src={shop.logo_url}
+                      alt={shopName}
+                      className="w-8 h-8 rounded-xl object-cover border border-zinc-200 shrink-0 bg-white"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-xl bg-zinc-900 text-white flex items-center justify-center shrink-0">
+                      <Gem className="w-4 h-4" />
+                    </div>
+                  )}
+                  <span className="font-semibold text-zinc-900 truncate">{shopName}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="ปิดเมนู"
+                  className="p-1.5 rounded-full hover:bg-zinc-100 text-zinc-400"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              {shops.length > 1 && shop && (
+                <select
+                  value={shop.id}
+                  onChange={(e) => switchShop(e.target.value)}
+                  aria-label="สลับร้านค้า"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs font-medium text-zinc-800 outline-none focus:ring-2 focus:ring-zinc-900"
+                >
+                  {shops.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
-            <nav className="flex-1 space-y-3 overflow-y-auto">
+            <nav className="flex-1 space-y-4 overflow-y-auto">
               {navSections.map((section, sIdx) => (
                 <div key={sIdx} className="space-y-1">
                   {section.title && (
-                    <div className="px-2 pt-1 pb-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                    <div className="px-2 pt-1 pb-1 text-[10px] font-medium tracking-wider text-zinc-400 uppercase">
                       {section.title}
                     </div>
                   )}
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     {section.items.map((link) => {
                       const Icon = link.icon;
                       const isActive = pathname === link.href;
@@ -500,18 +544,18 @@ export default function Navbar() {
                           key={link.href}
                           href={link.href}
                           onClick={() => setMobileMenuOpen(false)}
-                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition ${
+                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm transition ${
                             link.isSubItem ? 'ml-4 pl-2.5' : ''
                           } ${
                             isActive
-                              ? 'bg-purple-600 text-white font-bold shadow-md'
-                              : 'text-slate-700 hover:bg-slate-100'
+                              ? 'bg-zinc-900 text-white font-medium'
+                              : 'text-zinc-700 hover:bg-zinc-100'
                           }`}
                         >
                           {link.isSubItem && (
                             <CornerDownRight
                               className={`w-3.5 h-3.5 shrink-0 ${
-                                isActive ? 'text-purple-200' : 'text-slate-400'
+                                isActive ? 'text-zinc-400' : 'text-zinc-400'
                               }`}
                             />
                           )}
@@ -521,10 +565,10 @@ export default function Navbar() {
                               <span className="truncate">{link.label}</span>
                               {link.badge && (
                                 <span
-                                  className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full shrink-0 ${
+                                  className={`text-[9px] font-medium px-1.5 py-0.2 rounded shrink-0 ${
                                     isActive
-                                      ? 'bg-white/20 text-white'
-                                      : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                      ? 'bg-white/15 text-white'
+                                      : 'bg-zinc-100 text-zinc-600'
                                   }`}
                                 >
                                   {link.badge}
@@ -533,7 +577,7 @@ export default function Navbar() {
                             </div>
                             <span
                               className={`text-[10px] font-normal truncate ${
-                                isActive ? 'text-purple-200' : 'text-slate-400'
+                                isActive ? 'text-zinc-300' : 'text-zinc-400'
                               }`}
                             >
                               {link.sublabel}
@@ -547,25 +591,50 @@ export default function Navbar() {
               ))}
             </nav>
 
-            <div className="pt-3 border-t border-slate-100 space-y-2">
+            <div className="pt-3 border-t border-zinc-100 space-y-2">
               <Link
                 href="/settings"
                 onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-bold"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-zinc-900 text-white text-xs font-medium"
               >
                 <Settings className="w-4 h-4" />
-                <span>Setting</span>
+                <span>ตั้งค่าร้าน</span>
               </Link>
+              {canExportSheets && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setShowSheetsModal(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white text-zinc-700 border border-zinc-200 text-xs font-medium"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Google Sheets Sync</span>
+                </button>
+              )}
+              {mounted && (
+                <Link
+                  href="/pricing"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-between px-3 py-2 rounded-xl text-[11px] text-zinc-600 border border-zinc-200 bg-zinc-50"
+                >
+                  <span className="truncate">
+                    แพ็กเกจ {getShopPlanStatus(shop).planLabel}
+                  </span>
+                  <span className="font-semibold text-zinc-900">อัปเกรด</span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  setShowSheetsModal(true);
+                  logout();
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold"
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 hover:bg-zinc-100 border border-zinc-200"
               >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Google Sheets Sync</span>
+                <Lock className="w-3.5 h-3.5" />
+                <span>ออกจากระบบ</span>
               </button>
             </div>
           </div>
@@ -573,37 +642,40 @@ export default function Navbar() {
       )}
 
       {/* ========================================================= */}
-      {/* 4. MOBILE BOTTOM NAVIGATION (md:hidden)                   */}
+      {/* 4. MOBILE BOTTOM NAVIGATION (md:hidden) — <= 5 items      */}
       {/* ========================================================= */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe">
-        <div className="grid grid-cols-8 h-16 px-0.5">
-          {flatNavLinks
-            .filter(
-              (l) =>
-                l.href !== '/settings' &&
-                l.href !== '/measure' &&
-                l.href !== '/expenses/intake'
-            )
-            .map((link) => {
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-zinc-200 pb-safe">
+        <div className="grid grid-cols-5 h-16 px-1">
+          {mobileBottomItems.map((link) => {
             const Icon = link.icon;
             const isActive = pathname === link.href;
             return (
               <Link
                 key={link.href}
                 href={link.href}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 px-0.5 transition ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 px-1 transition ${
                   isActive
-                    ? 'text-purple-600 font-bold'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'text-zinc-900 font-semibold'
+                    : 'text-zinc-400 hover:text-zinc-700'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="text-[9px] leading-tight text-center truncate w-full">
-                  {link.mobileLabel}
+                <span className="text-[10px] leading-tight text-center truncate w-full">
+                  {link.label}
                 </span>
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 min-w-0 px-1 text-zinc-400 hover:text-zinc-700 transition"
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] leading-tight text-center truncate w-full">
+              เมนูทั้งหมด
+            </span>
+          </button>
         </div>
       </nav>
 

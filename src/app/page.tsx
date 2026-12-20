@@ -50,6 +50,7 @@ export default function DashboardPage() {
   const [damagedLoss, setDamagedLoss] = useState<number>(0);
   const [damagedCount, setDamagedCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [chartRange, setChartRange] = useState<'14D' | '6M'>('14D');
 
@@ -63,38 +64,43 @@ export default function DashboardPage() {
   >('ALL');
   const [savingLowStockRules, setSavingLowStockRules] = useState(false);
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const [p, e, l, o, d, s] = await Promise.all([
-          fetchProducts(),
-          fetchExpenses(),
-          fetchStockLots(),
-          fetch('/api/orders', { cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : []))
-            .catch(() => []),
-          fetch('/api/products/handle-damaged')
-            .then((r) => r.json())
-            .catch(() => ({ totalDamagedLoss: 0, count: 0 })),
-          fetch('/api/settings', { cache: 'no-store' })
-            .then((r) => r.json())
-            .catch(() => ({ lowStockRules: {} })),
-        ]);
-        setProducts(p);
-        setExpenses(e);
-        setLots(l);
-        setOrders(Array.isArray(o) ? o : []);
-        setDamagedLoss(Number(d?.totalDamagedLoss) || 0);
-        setDamagedCount(Number(d?.count) || 0);
-        if (s?.lowStockRules && typeof s.lowStockRules === 'object') {
-          setLowStockRules(s.lowStockRules);
-        }
-      } finally {
-        setLoading(false);
+  const loadDashboard = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [p, e, l, o, d, s] = await Promise.all([
+        fetchProducts(),
+        fetchExpenses(),
+        fetchStockLots(),
+        fetch('/api/orders', { cache: 'no-store' }).then((r) => {
+          if (!r.ok) throw new Error('ไม่สามารถโหลดบิลขายได้');
+          return r.json();
+        }),
+        fetch('/api/products/handle-damaged')
+          .then((r) => (r.ok ? r.json() : { totalDamagedLoss: 0, count: 0 }))
+          .catch(() => ({ totalDamagedLoss: 0, count: 0 })),
+        fetch('/api/settings', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : { lowStockRules: {} }))
+          .catch(() => ({ lowStockRules: {} })),
+      ]);
+      setProducts(p);
+      setExpenses(e);
+      setLots(l);
+      setOrders(Array.isArray(o) ? o : []);
+      setDamagedLoss(Number(d?.totalDamagedLoss) || 0);
+      setDamagedCount(Number(d?.count) || 0);
+      if (s?.lowStockRules && typeof s.lowStockRules === 'object') {
+        setLowStockRules(s.lowStockRules);
       }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลแดชบอร์ดได้');
+    } finally {
+      setLoading(false);
     }
-    load();
+  };
+
+  useEffect(() => {
+    loadDashboard();
   }, []);
 
   const currentMonthPrefix = new Date().toISOString().slice(0, 7);
@@ -454,7 +460,7 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-zinc-200 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-500">ยอดขายรวม</span>
+                <span className="text-xs font-medium text-zinc-500">ยอดขายรวม (ทั้งหมด)</span>
                 <span className="text-[11px] text-zinc-400 tabular-nums">
                   {activeOrders.length} บิล
                 </span>
@@ -471,7 +477,7 @@ export default function DashboardPage() {
 
             <div className="bg-white p-5 rounded-2xl border border-zinc-200 flex flex-col justify-between gap-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-500">กำไรจากบิลขาย</span>
+                <span className="text-xs font-medium text-zinc-500">กำไรจากบิลขาย (ทั้งหมด)</span>
                 <span className="text-[11px] font-medium text-emerald-700 tabular-nums">
                   Margin {marginPct}%
                 </span>
@@ -499,7 +505,7 @@ export default function DashboardPage() {
                 <p className="text-[11px] text-zinc-500 mt-2 pt-2 border-t border-zinc-100 tabular-nums">
                   หิน ฿{Math.round(stoneExpenseThisMonth).toLocaleString()} · อื่นๆ ฿
                   {Math.round(otherExpenseThisMonth).toLocaleString()}
-                  {damagedLoss > 0 ? ` · เสีย -฿${Math.round(damagedLoss).toLocaleString()}` : ''}
+                  {damagedLoss > 0 ? ` · เสียสะสม -฿${Math.round(damagedLoss).toLocaleString()}` : ''}
                 </p>
               </div>
             </div>
@@ -587,7 +593,27 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {/* Error Recovery Banner */}
+        {loadError && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm font-medium text-rose-800">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0 transition"
+            >
+              ลองโหลดใหม่
+            </button>
+          </div>
+        )}
+
         {/* Row 3: Sales vs Expenses Chart + Order Pipeline & 5-Warehouse Breakdown */}
+        {loading ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 h-80 rounded-2xl bg-white border border-zinc-200 animate-pulse" />
+            <div className="h-80 rounded-2xl bg-white border border-zinc-200 animate-pulse" />
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left 2 cols: Chart + Order Pipeline */}
           <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-zinc-200 flex flex-col justify-between space-y-6">
@@ -758,8 +784,10 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Row 4: Recent Orders, Recent Stones & Active Stock Lots */}
+        {!loading && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Recent Orders */}
           <div className="bg-white p-6 rounded-2xl border border-zinc-200 space-y-4">
@@ -830,9 +858,10 @@ export default function DashboardPage() {
                     p.r2_thumbnail_url ||
                     'https://images.unsplash.com/photo-1598887142487-3c854d51d2c7?auto=format&fit=crop&w=300&q=80';
                   return (
-                    <div
+                    <Link
                       key={p.id}
-                      className="py-2.5 first:pt-0 last:pb-0 flex items-center gap-3"
+                      href="/products"
+                      className="py-2.5 first:pt-0 last:pb-0 flex items-center gap-3 hover:bg-zinc-50 -mx-2 px-2 rounded-lg transition"
                     >
                       <img
                         src={thumb}
@@ -853,7 +882,7 @@ export default function DashboardPage() {
                       <span className="font-semibold text-xs text-zinc-900 tabular-nums shrink-0">
                         ฿{p.selling_price.toLocaleString()}
                       </span>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -909,6 +938,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+        )}
       </main>
 
       {/* Modal: Configure Custom Low-Stock Alerts */}

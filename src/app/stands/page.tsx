@@ -211,13 +211,21 @@ export default function StandsPage() {
             </p>
           </div>
 
-          <Link
-            href="/products"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs font-semibold transition-colors shrink-0"
-          >
-            <span>คลังหินขาย</span>
-            <ArrowRight className="w-3.5 h-3.5 text-zinc-500" />
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <Link
+              href="/expenses/intake"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors"
+            >
+              <span>+ เพิ่มขาตั้ง</span>
+            </Link>
+            <Link
+              href="/products"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs font-semibold transition-colors"
+            >
+              <span>คลังหินขาย</span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-500" />
+            </Link>
+          </div>
         </div>
 
         {/* Search, Filter & Layout bar */}
@@ -314,7 +322,7 @@ export default function StandsPage() {
             {filteredList.map((item) => {
               const qty = Number(item.qty_on_hand) || 0;
               const isOut = qty === 0 || item.status === 'SOLD';
-              const receiptUrl = STAND_RECEIPT_URLS[item.sku] || item.r2_thumbnail_url;
+              const receiptUrl = STAND_RECEIPT_URLS[item.sku] || '';
               return (
                 <div
                   key={item.id}
@@ -435,7 +443,7 @@ export default function StandsPage() {
                 <tbody className="divide-y divide-zinc-100 text-xs">
                   {filteredList.map((item) => {
                     const qty = Number(item.qty_on_hand) || 0;
-                    const receiptUrl = STAND_RECEIPT_URLS[item.sku] || item.r2_thumbnail_url;
+                    const receiptUrl = STAND_RECEIPT_URLS[item.sku] || '';
                     return (
                       <tr key={item.id} className="hover:bg-zinc-50/70">
                         <td className="py-2.5 px-4">

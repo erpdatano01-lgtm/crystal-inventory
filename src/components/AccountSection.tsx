@@ -174,7 +174,13 @@ export default function AccountSection() {
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
             <div className="text-[11px] text-slate-500">สิทธิ์ของคุณในร้านนี้</div>
-            <div className="font-bold text-slate-900 mt-1 uppercase">{role || 'owner'}</div>
+            <div className="font-bold text-slate-900 mt-1">
+              {role === 'admin'
+                ? 'แอดมินขาย (Admin)'
+                : role === 'packer'
+                ? 'คนแพ็คของ (Packer)'
+                : 'เจ้าของร้าน (Owner)'}
+            </div>
           </div>
         </div>
 

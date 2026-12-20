@@ -188,6 +188,28 @@ export default function SettingsPage() {
     setTimeout(() => setToastMessage(null), 2500);
   };
 
+  // Support deep-link ?tab=account (e.g., from password reset email)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as SettingsSubTab | null;
+    if (tabParam) {
+      if (tabParam === 'account' || tabParam === 'team' || tabParam === 'shop-profile') {
+        setActiveCategory('overview');
+        setActiveTab(tabParam);
+      } else if (tabParam === 'shapes' || tabParam === 'stones' || tabParam === 'printer' || tabParam === 'tester') {
+        setActiveCategory('inventory');
+        setActiveTab(tabParam);
+      } else if (tabParam === 'sales-defaults') {
+        setActiveCategory('sales');
+        setActiveTab(tabParam);
+      } else if (tabParam === 'privacy' || tabParam === 'accounting') {
+        setActiveCategory('costs');
+        setActiveTab(tabParam);
+      }
+    }
+  }, []);
+
   // Load settings on mount (cache first, then live cloud sync)
   useEffect(() => {
     setShapes(getStoneShapes());
@@ -962,23 +984,6 @@ export default function SettingsPage() {
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-500" />
               <span>ทดลองสร้าง SKU</span>
-            </button>
-          </div>
-        )}
-
-        {activeCategory === 'sales' && (
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setActiveTab('sales-defaults')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
-                activeTab === 'sales-defaults'
-                  ? 'bg-white text-slate-900 border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5 text-blue-600" />
-              <span>ค่าส่ง, ส่งฟรี &amp; ใบปะหน้า</span>
             </button>
           </div>
         )}
@@ -2024,14 +2029,6 @@ export default function SettingsPage() {
                 </h3>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
-                    type="submit"
-                    form="shape-modal-form"
-                    disabled={Boolean(conflictingShapeByName || conflictingShapeByCode)}
-                    className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-purple-600 text-white hover:bg-purple-700 active:scale-95 transition shadow-sm disabled:opacity-40 disabled:pointer-events-none"
-                  >
-                    บันทึก
-                  </button>
-                  <button
                     type="button"
                     onClick={() => {
                       setIsAddingShape(false);
@@ -2214,14 +2211,6 @@ export default function SettingsPage() {
                   <span className="truncate">{editingStone ? 'แก้ไขชนิดหิน & แร่' : 'เพิ่มชนิดหินใหม่'}</span>
                 </h3>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="submit"
-                    form="stone-modal-form"
-                    disabled={Boolean(conflictingStoneByName || conflictingStoneByCode)}
-                    className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 active:scale-95 transition shadow-sm disabled:opacity-40 disabled:pointer-events-none"
-                  >
-                    บันทึก
-                  </button>
                   <button
                     type="button"
                     onClick={() => {

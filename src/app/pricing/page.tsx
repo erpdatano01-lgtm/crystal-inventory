@@ -242,7 +242,9 @@ export default function PricingPage() {
                     }`}
                   >
                     {isCurrent
-                      ? 'ต่ออายุแพ็กเกจนี้'
+                      ? plan.id === 'trial'
+                        ? 'ใช้งานคลังสินค้า (แพ็กเกจปัจจุบัน)'
+                        : 'ต่ออายุแพ็กเกจนี้'
                       : plan.id === 'trial'
                       ? shop
                         ? 'ใช้งานคลังสินค้า'
@@ -302,9 +304,27 @@ export default function PricingPage() {
                   </strong>{' '}
                   ({billingCycle === 'yearly' ? 'รายปี' : 'รายเดือน'})
                 </p>
-                <p className="text-[11px] text-zinc-500 pt-1">
-                  โอนผ่าน PromptPay / บัญชีร้าน แล้วแนบสลิปด้านล่างเพื่อเปิดใช้งานแพ็กเกจ
-                </p>
+                <div className="mt-2 pt-2 border-t border-zinc-200/80 space-y-1 text-[11px] text-zinc-600">
+                  <p className="font-semibold text-zinc-800">ช่องทางโอนชำระค่าแพ็กเกจ:</p>
+                  {process.env.NEXT_PUBLIC_BILLING_PROMPTPAY || process.env.NEXT_PUBLIC_BILLING_BANK ? (
+                    <>
+                      {process.env.NEXT_PUBLIC_BILLING_PROMPTPAY && (
+                        <p>
+                          PromptPay: <strong className="font-mono text-zinc-900 select-all">{process.env.NEXT_PUBLIC_BILLING_PROMPTPAY}</strong>
+                        </p>
+                      )}
+                      {process.env.NEXT_PUBLIC_BILLING_BANK && (
+                        <p>
+                          บัญชีธนาคาร: <strong className="text-zinc-900 select-all">{process.env.NEXT_PUBLIC_BILLING_BANK}</strong>
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      ติดต่อแอดมินเพื่อขอรับ QR PromptPay / เลขบัญชีโอนชำระ ก่อนแนบสลิปด้านล่าง
+                    </p>
+                  )}
+                </div>
               </div>
 
               <ImageUploader

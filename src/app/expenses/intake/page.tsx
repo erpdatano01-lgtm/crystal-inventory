@@ -1070,6 +1070,20 @@ export default function ReceiptIntakePage() {
                 <span>ดูหน้าค่าใช้จ่าย</span>
               </Link>
               <Link
+                href="/products"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors"
+              >
+                <span>คลังหินขาย</span>
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+              </Link>
+              <Link
+                href="/stone-freebies"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors"
+              >
+                <span>คลังหินของแถม</span>
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+              </Link>
+              <Link
                 href="/packaging"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors"
               >
@@ -1677,6 +1691,7 @@ export default function ReceiptIntakePage() {
                   <span className="text-slate-300">|</span>
                   <span>
                     ใหม่ {summaryStats.createCount} • เติม {summaryStats.restockCount}
+                    {summaryStats.expenseOnlyCount > 0 ? ` • รายจ่ายอย่างเดียว ${summaryStats.expenseOnlyCount}` : ''}
                   </span>
                 </div>
               </div>
@@ -1690,11 +1705,11 @@ export default function ReceiptIntakePage() {
                       ยังไม่มีรายการสต็อกรายชิ้นในบิลนี้
                     </p>
                     <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      อัปโหลดรูปใบเสร็จด้านบนแล้วกด &ldquo;อ่านใบเสร็จอัตโนมัติ&rdquo; หรือกดปุ่มด้านล่างเพื่อเพิ่มรายการสินค้าที่นับเป็นชิ้นด้วยตนเอง
+                      อัปโหลดรูปใบเสร็จด้านบนแล้วกด &ldquo;สแกนซ้ำอีกครั้ง&rdquo; หรือกดปุ่มด้านล่างเพื่อเพิ่มรายการสินค้าที่นับเป็นชิ้นด้วยตนเอง
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                    {WAREHOUSE_PRESETS.slice(0, 4).map((preset) => (
+                    {WAREHOUSE_PRESETS.map((preset) => (
                       <button
                         key={preset.warehouse}
                         type="button"
@@ -2019,7 +2034,7 @@ export default function ReceiptIntakePage() {
 
                           <div className="sm:col-span-2">
                             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              ชิ้นต่อแพ็ค (Grocy)
+                              ชิ้นต่อแพ็ค
                             </label>
                             <input
                               type="number"

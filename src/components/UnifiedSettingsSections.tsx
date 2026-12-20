@@ -431,34 +431,46 @@ export function SalesShippingSection({
             <span>บัญชีรับเงินของร้าน (สำหรับให้ลูกค้าโอนค่าสินค้า)</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              placeholder="ชื่อธนาคาร (เช่น กสิกรไทย / ไทยพาณิชย์)"
-              value={form.bankName}
-              onChange={(e) => setForm({ ...form, bankName: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
-            />
-            <input
-              type="text"
-              placeholder="เลขบัญชีธนาคาร"
-              value={form.bankAccountNumber}
-              onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
-            />
-            <input
-              type="text"
-              placeholder="ชื่อบัญชี (เช่น บจก. วิวีดา คริสตัล)"
-              value={form.bankAccountName}
-              onChange={(e) => setForm({ ...form, bankAccountName: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
-            />
-            <input
-              type="text"
-              placeholder="เลข PromptPay (เบอร์โทร / เลขประจำตัวผู้เสียภาษี)"
-              value={form.promptpayId}
-              onChange={(e) => setForm({ ...form, promptpayId: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
-            />
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-slate-600">ชื่อธนาคาร</span>
+              <input
+                type="text"
+                placeholder="เช่น กสิกรไทย / ไทยพาณิชย์"
+                value={form.bankName}
+                onChange={(e) => setForm({ ...form, bankName: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-slate-600">เลขบัญชีธนาคาร</span>
+              <input
+                type="text"
+                placeholder="เลขบัญชีธนาคาร"
+                value={form.bankAccountNumber}
+                onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-slate-600">ชื่อบัญชี</span>
+              <input
+                type="text"
+                placeholder="เช่น บจก. วิวีดา คริสตัล"
+                value={form.bankAccountName}
+                onChange={(e) => setForm({ ...form, bankAccountName: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-semibold text-slate-600">เลข PromptPay</span>
+              <input
+                type="text"
+                placeholder="เบอร์โทร / เลขประจำตัวผู้เสียภาษี"
+                value={form.promptpayId}
+                onChange={(e) => setForm({ ...form, promptpayId: e.target.value })}
+                className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              />
+            </label>
           </div>
         </div>
 

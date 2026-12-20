@@ -536,7 +536,7 @@ export default function ExpensesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  วันที่เกิดค่าใช้จ่าย (expense_date) *
+                  วันที่เกิดค่าใช้จ่าย *
                 </label>
                 <input
                   type="date"
@@ -549,7 +549,7 @@ export default function ExpensesPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  หมวดหมู่ค่าใช้จ่าย (category) *
+                  หมวดหมู่ค่าใช้จ่าย *
                 </label>
                 <select
                   value={category}
@@ -566,7 +566,7 @@ export default function ExpensesPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ยอดเงินรวม (total_amount) บาท *
+                  ยอดเงินรวม (บาท) *
                 </label>
                 <input
                   type="number"
@@ -584,7 +584,7 @@ export default function ExpensesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ชื่อรายการ / วัตถุประสงค์ (title) *
+                  ชื่อรายการ / วัตถุประสงค์ *
                 </label>
                 <input
                   type="text"
@@ -598,7 +598,7 @@ export default function ExpensesPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ผู้รับเงิน / ร้านค้า (vendor_name)
+                  ผู้รับเงิน / ร้านค้า
                 </label>
                 <input
                   type="text"
@@ -614,7 +614,7 @@ export default function ExpensesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  วิธีการชำระเงิน (payment_method)
+                  วิธีการชำระเงิน
                 </label>
                 <input
                   type="text"
@@ -738,72 +738,19 @@ export default function ExpensesPage() {
 
         {/* Expenses Table / List */}
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
-          {/* List Header with Tabs & Search */}
-          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5 bg-slate-50/50">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryTab('ALL')}
-                className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold transition whitespace-nowrap shadow-xs ${
-                  selectedCategoryTab === 'ALL'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                ทั้งหมด ({expenses.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryTab('STOCK_LOT')}
-                className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shadow-xs ${
-                  selectedCategoryTab === 'STOCK_LOT'
-                    ? 'bg-purple-900 text-white'
-                    : 'bg-white text-purple-800 hover:bg-purple-50 border border-purple-200'
-                }`}
-              >
-                <span>💎 เฉพาะค่าหิน ({expenses.filter((e) => e.category === 'STOCK_LOT').length})</span>
-                <span className="text-[10px] opacity-80">฿{stoneExpenseSum.toLocaleString()}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryTab('PACKAGING')}
-                className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shadow-xs ${
-                  selectedCategoryTab === 'PACKAGING'
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-200'
-                }`}
-              >
-                <span>📦 แพ็คเกจจิ้ง ({expenses.filter((e) => e.category === 'PACKAGING' || e.category === 'SHIPPING').length})</span>
-                <span className="text-[10px] opacity-80">฿{packagingExpenseSum.toLocaleString()}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryTab('FREEBIE_GIFT')}
-                className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shadow-xs ${
-                  selectedCategoryTab === 'FREEBIE_GIFT'
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
-                }`}
-              >
-                <span>🎁 ของแถม ({expenses.filter((e) => e.category === 'FREEBIE_GIFT').length})</span>
-                <span className="text-[10px] opacity-80">฿{freebieExpenseSum.toLocaleString()}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryTab('OTHER')}
-                className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shadow-xs ${
-                  selectedCategoryTab === 'OTHER'
-                    ? 'bg-slate-800 text-white'
-                    : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                <span>📸 พรอพ & อื่นๆ ({expenses.filter((e) => e.category !== 'STOCK_LOT' && e.category !== 'PACKAGING' && e.category !== 'SHIPPING' && e.category !== 'FREEBIE_GIFT').length})</span>
-                <span className="text-[10px] opacity-80">฿{otherOperatingSum.toLocaleString()}</span>
-              </button>
+          {/* List Header with Active Filter Summary & Search */}
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3.5 bg-slate-50/50">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <span>รายการค่าใช้จ่ายที่เลือก</span>
+              {selectedCategoryTab !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategoryTab('ALL')}
+                  className="px-2 py-0.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                >
+                  ดูทั้งหมด
+                </button>
+              )}
             </div>
 
             {/* Search Box */}
@@ -1227,15 +1174,6 @@ export default function ExpensesPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleEditSave}
-                    disabled={isSaving}
-                    className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-blue-600 text-white hover:bg-blue-700 active:scale-95 transition flex items-center gap-1.5 disabled:opacity-60 shadow-sm"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึก'}</span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => setEditingExpense(null)}

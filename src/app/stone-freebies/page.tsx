@@ -186,6 +186,12 @@ export default function StoneFreebiesPage() {
 
           <div className="flex items-center gap-2 flex-wrap">
             <Link
+              href="/products/new?mode=freebie"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors"
+            >
+              <span>+ เพิ่มหินของแถม</span>
+            </Link>
+            <Link
               href="/freebies"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-zinc-50 text-zinc-800 border border-zinc-200 text-xs font-semibold transition-colors"
             >

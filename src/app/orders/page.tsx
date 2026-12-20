@@ -274,14 +274,18 @@ export default function OrdersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [damagedCount, damagedItems, periodMode, customStartDate, customEndDate]);
 
-  // Financial Summary (FlowAccount style, respects selected Period)
-  const totalSalesRevenue = useMemo(() => {
-    return periodOrders.reduce((sum, o) => sum + (o.total_amount || 0), 0);
+  // Financial Summary (FlowAccount style, respects selected Period, excludes CANCELLED)
+  const activePeriodOrders = useMemo(() => {
+    return periodOrders.filter((o) => o.status !== 'CANCELLED');
   }, [periodOrders]);
 
+  const totalSalesRevenue = useMemo(() => {
+    return activePeriodOrders.reduce((sum, o) => sum + (o.total_amount || 0), 0);
+  }, [activePeriodOrders]);
+
   const totalCOGS = useMemo(() => {
-    return periodOrders.reduce((sum, o) => sum + (o.total_cost || 0), 0);
-  }, [periodOrders]);
+    return activePeriodOrders.reduce((sum, o) => sum + (o.total_cost || 0), 0);
+  }, [activePeriodOrders]);
 
   const grossProfit = totalSalesRevenue - totalCOGS;
   const grossMargin =
@@ -1049,30 +1053,42 @@ export default function OrdersPage() {
 
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
                 {[
-                  { key: '', label: 'ทั้งหมด', count: orders.length, dot: 'bg-slate-400' },
+                  { key: '', label: 'ทั้งหมด', count: periodOrders.length, dot: 'bg-slate-400' },
                   {
                     key: 'OPEN_BOX',
                     label: 'เปิดกล่อง',
-                    count: orders.filter((o) => o.status === 'OPEN_BOX').length,
+                    count: periodOrders.filter((o) => o.status === 'OPEN_BOX').length,
                     dot: 'bg-indigo-500',
                   },
                   {
                     key: 'PENDING',
                     label: 'รอดำเนินการ',
-                    count: orders.filter((o) => o.status === 'PENDING').length,
+                    count: periodOrders.filter((o) => o.status === 'PENDING').length,
                     dot: 'bg-amber-500',
+                  },
+                  {
+                    key: 'WAITING_PAYMENT',
+                    label: 'รอชำระเงิน',
+                    count: periodOrders.filter((o) => o.status === 'WAITING_PAYMENT').length,
+                    dot: 'bg-orange-500',
                   },
                   {
                     key: 'PAID',
                     label: 'ชำระแล้ว',
-                    count: orders.filter((o) => o.status === 'PAID').length,
+                    count: periodOrders.filter((o) => o.status === 'PAID').length,
                     dot: 'bg-emerald-500',
                   },
                   {
                     key: 'SHIPPED',
                     label: 'จัดส่งแล้ว',
-                    count: orders.filter((o) => o.status === 'SHIPPED').length,
+                    count: periodOrders.filter((o) => o.status === 'SHIPPED').length,
                     dot: 'bg-blue-500',
+                  },
+                  {
+                    key: 'CANCELLED',
+                    label: 'ยกเลิก',
+                    count: periodOrders.filter((o) => o.status === 'CANCELLED').length,
+                    dot: 'bg-rose-400',
                   },
                 ].map((tab) => {
                   const active = selectedStatus === tab.key;
@@ -1358,8 +1374,27 @@ export default function OrdersPage() {
                                     <button
                                       type="button"
                                       onClick={async () => {
-                                        await handleQuickOrderStatusChange(ord, 'PENDING');
-                                        setSelectedLabelOrder({ ...ord, status: 'PENDING', is_open_box: false });
+                                        try {
+                                          const res = await fetch('/api/orders', {
+                                            method: 'PATCH',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({
+                                              id: ord.id,
+                                              order_no: ord.order_no,
+                                              status: 'PENDING',
+                                              is_open_box: false,
+                                            }),
+                                          });
+                                          if (!res.ok) {
+                                            const err = await res.json().catch(() => ({}));
+                                            alert(err?.error || 'ไม่สามารถปิดกล่องได้');
+                                            return;
+                                          }
+                                          await loadData();
+                                          setSelectedLabelOrder({ ...ord, status: 'PENDING', is_open_box: false });
+                                        } catch {
+                                          alert('เกิดข้อผิดพลาดในการปิดกล่อง');
+                                        }
                                       }}
                                       className="py-1 px-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold cursor-pointer transition-colors"
                                       title="ปิดกล่อง & เตรียมส่ง"
@@ -1459,14 +1494,16 @@ export default function OrdersPage() {
                                 <span>ปะหน้า</span>
                               </button>
 
-                              <Link
-                                href={`/packing?order_no=${encodeURIComponent(ord.order_no)}`}
-                                className="inline-flex items-center gap-1 px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold transition-colors"
-                                title="เปิดหน้าอัดคลิปแพ็กของสำหรับบิลนี้"
-                              >
-                                <Video className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>แพ็ก</span>
-                              </Link>
+                              {ord.status !== 'OPEN_BOX' && ord.status !== 'CANCELLED' && (
+                                <Link
+                                  href={`/packing?order_no=${encodeURIComponent(ord.order_no)}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold transition-colors"
+                                  title="เปิดหน้าอัดคลิปแพ็กของสำหรับบิลนี้"
+                                >
+                                  <Video className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>แพ็ก</span>
+                                </Link>
+                              )}
 
                               <button
                                 type="button"
@@ -1560,14 +1597,6 @@ export default function OrdersPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="submit"
-                    form="create-order-form"
-                    disabled={isSubmitting || selectedItems.length === 0}
-                    className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-white/20 hover:bg-white/30 text-white active:scale-95 transition disabled:opacity-40"
-                  >
-                    {isSubmitting ? 'กำลังบันทึก...' : editingOrder ? 'บันทึกการแก้ไข' : 'บันทึก'}
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -2113,7 +2142,11 @@ export default function OrdersPage() {
                 {/* Pinned Submit Action Footer */}
                 <div className="shrink-0 px-5 sm:px-6 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-4 border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="text-[11px] sm:text-xs text-slate-500">
-                    * เมื่อกดยืนยัน หินทั้ง {selectedItems.length} ชิ้นจะถูกปรับเป็นสถานะ SOLD ทันที
+                    {editingOrder
+                      ? `* อัปเดตรายการสินค้า ${selectedItems.length} ชิ้นในบิลนี้`
+                      : isOpenBoxMode
+                      ? `* สินค้าทั้ง ${selectedItems.length} ชิ้นจะถูกจองเข้ากล่องสะสม`
+                      : `* เมื่อกดยืนยัน สินค้าทั้ง ${selectedItems.length} ชิ้นจะถูกปรับเป็นสถานะ SOLD ทันที`}
                   </div>
                   <div className="flex items-center gap-2.5">
                     <button
@@ -2128,7 +2161,13 @@ export default function OrdersPage() {
                       disabled={isSubmitting || selectedItems.length === 0}
                       className="flex-[2] sm:flex-initial px-6 py-3 sm:py-2.5 min-h-[46px] rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold text-sm shadow-md hover:from-purple-700 hover:to-indigo-700 active:scale-95 transition disabled:opacity-50"
                     >
-                      {isSubmitting ? 'กำลังบันทึกบิล...' : 'บันทึกเปิดบิล & พิมพ์ใบเสร็จ'}
+                      {isSubmitting
+                        ? 'กำลังบันทึกบิล...'
+                        : editingOrder
+                        ? 'บันทึกการแก้ไข'
+                        : isOpenBoxMode
+                        ? 'บันทึกเปิดกล่องสะสม'
+                        : 'บันทึกเปิดบิล'}
                     </button>
                   </div>
                 </div>

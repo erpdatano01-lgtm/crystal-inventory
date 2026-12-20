@@ -1008,6 +1008,7 @@ export default function ProductsPage() {
               <option value="SOLD">ขายแล้ว (SOLD)</option>
               <option value="PREP">กำลังเตรียมของ (PREP)</option>
               <option value="IN_TRANSIT">กำลังขนส่ง (IN_TRANSIT)</option>
+              <option value="DAMAGED">แตก/เสียหาย (DAMAGED)</option>
             </select>
 
             <select
@@ -1910,13 +1911,13 @@ export default function ProductsPage() {
                     onClick={() => handleQuickStatusChange(activeModalProduct, 'AVAILABLE')}
                     className="px-2 py-2 min-h-[38px] text-[11px] font-bold rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/60 transition truncate active:scale-95"
                   >
-                    AVAILABLE
+                    พร้อมขาย
                   </button>
                   <button
                     onClick={() => handleQuickStatusChange(activeModalProduct, 'RESERVED')}
                     className="px-2 py-2 min-h-[38px] text-[11px] font-bold rounded-xl bg-orange-50 text-orange-700 hover:bg-orange-100 border border-orange-200/60 transition truncate active:scale-95"
                   >
-                    RESERVED
+                    ติดจอง
                   </button>
                   <Link
                     href={`/orders?sell=${encodeURIComponent(activeModalProduct.sku)}`}
@@ -1969,19 +1970,6 @@ export default function ProductsPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleEditSave()}
-                    disabled={
-                      isSaving ||
-                      (!isEditSplitByWeight && Boolean(conflictingEditSkuProduct)) ||
-                      editBulkHasInvalidOrDupSku
-                    }
-                    className="px-3.5 py-2 min-h-[38px] text-xs font-bold rounded-xl bg-blue-600 text-white hover:bg-blue-700 active:scale-95 transition flex items-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none shadow-sm"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึก'}</span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => setEditingProduct(null)}
@@ -2227,6 +2215,7 @@ export default function ProductsPage() {
                       <option value="PREP">🟡 กำลังเตรียมของ / ถ่ายรูป (PREP)</option>
                       <option value="IN_TRANSIT">🔵 อยู่ระหว่างขนส่ง (IN_TRANSIT)</option>
                       <option value="SOLD">⚫ ขายแล้ว (SOLD)</option>
+                      <option value="DAMAGED">💔 แตก/เสียหาย (DAMAGED)</option>
                     </select>
                   </div>
 

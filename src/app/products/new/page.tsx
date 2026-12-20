@@ -1403,13 +1403,22 @@ export default function NewProductPage() {
                       type="button"
                       onClick={() =>
                         setSku(
-                          generateSmartSku(
-                            stoneType,
-                            existingSkus,
-                            stoneShape,
-                            shapes,
-                            stones
-                          )
+                          isFreebie
+                            ? generateGiftSku(existingSkus, {
+                                isStone: freebieKind === 'CRYSTAL',
+                                stoneType,
+                                shapeId: stoneShape,
+                                categoryCode: accessoryPreset,
+                                customShapes: shapes,
+                                customStones: stones,
+                              })
+                            : generateSmartSku(
+                                stoneType,
+                                existingSkus,
+                                stoneShape,
+                                shapes,
+                                stones
+                              )
                         )
                       }
                       className="text-[10px] font-bold text-rose-700 bg-rose-100 hover:bg-rose-200 px-1.5 py-0.5 rounded border border-rose-300 transition"
@@ -1493,7 +1502,7 @@ export default function NewProductPage() {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    ชิ้นเดี่ยว (Unique)
+                    ชิ้นเดี่ยว
                   </button>
                   <button
                     type="button"
@@ -1509,7 +1518,7 @@ export default function NewProductPage() {
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    หลายชิ้น (Bulk)
+                    หลายชิ้น (สต็อกรวม)
                   </button>
                 </div>
               </div>

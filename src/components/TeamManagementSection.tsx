@@ -96,6 +96,12 @@ export default function TeamManagementSection() {
   };
 
   const handleChangeRole = async (memberId: string, nextRole: ShopRole) => {
+    if (
+      nextRole === 'owner' &&
+      !confirm('ยืนยันการมอบสิทธิ์ "เจ้าของร้าน (Owner)" ให้สมาชิกนี้? สิทธิ์นี้สามารถเข้าถึงข้อมูลการเงินและทีมงานทั้งหมดได้')
+    ) {
+      return;
+    }
     setErrorMsg(null);
     setSuccessMsg(null);
     try {

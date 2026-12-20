@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import ShippingLabelModal from '@/components/ShippingLabelModal';
@@ -2261,6 +2262,12 @@ ${trackStr}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              href="/orders"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition"
+            >
+              <span>กลับหน้าเปิดบิล</span>
+            </Link>
             <button
               type="button"
               onClick={() => setAutoScanEnabled((v) => !v)}
@@ -2697,29 +2704,17 @@ ${trackStr}
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
-                        <>
-                          {!isFullscreenStage && (
-                            <button
-                              type="button"
-                              onClick={() => setIsFullscreenStage(true)}
-                              className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
-                            >
-                              <Maximize2 className="w-3.5 h-3.5" />
-                              <span>ขยายเต็มจอ</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              stopRemoteCameraSession();
-                              startCamera();
-                            }}
-                            className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>สลับกลับกล้องเครื่องนี้</span>
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopRemoteCameraSession();
+                            startCamera();
+                          }}
+                          className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>สลับกลับกล้องเครื่องนี้</span>
+                        </button>
                       ) : (
                         <>
                           <button

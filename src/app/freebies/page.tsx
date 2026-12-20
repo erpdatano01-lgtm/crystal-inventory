@@ -391,7 +391,7 @@ export default function FreebiesPage() {
                 }}
                 className="w-full px-3 py-2 text-xs font-semibold rounded-xl bg-slate-50 border border-slate-300 text-slate-800 focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none transition shadow-2xs"
               >
-                <option value="ALL">📑 ดูทั้งหมด (หินของแถม + โมเดล/ของแจก • {freebieList.length} รายการ)</option>
+                <option value="ALL">📑 ดูทั้งหมด ({freebieList.length} รายการ)</option>
                 {FREEBIE_ORDERS.map((ord) => (
                   <option key={ord.id} value={ord.id}>
                     {ord.shortTitle}
@@ -691,11 +691,17 @@ export default function FreebiesPage() {
                         className="hover:bg-slate-50/80 transition cursor-pointer"
                       >
                         <td className="py-2.5 px-4">
-                          <img
-                            src={item.r2_thumbnail_url || ''}
-                            alt={item.name}
-                            className="w-10 h-10 rounded-xl object-contain bg-slate-100 border border-slate-200"
-                          />
+                          {item.r2_thumbnail_url ? (
+                            <img
+                              src={item.r2_thumbnail_url}
+                              alt={item.name}
+                              className="w-10 h-10 rounded-xl object-contain bg-slate-100 border border-slate-200"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                              <Gift className="w-4 h-4" />
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 font-mono font-bold">
                           {isProp ? (
@@ -817,11 +823,15 @@ export default function FreebiesPage() {
 
               {/* Image Preview */}
               <div className="w-full aspect-square bg-slate-50 rounded-2xl overflow-hidden border border-slate-200 flex items-center justify-center p-4">
-                <img
-                  src={activeModalItem.r2_thumbnail_url || ''}
-                  alt={activeModalItem.name}
-                  className="w-full h-full object-contain"
-                />
+                {activeModalItem.r2_thumbnail_url ? (
+                  <img
+                    src={activeModalItem.r2_thumbnail_url}
+                    alt={activeModalItem.name}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <Gift className="w-12 h-12 text-slate-300" />
+                )}
               </div>
 
               <div>
