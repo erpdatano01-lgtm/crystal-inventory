@@ -103,12 +103,14 @@ function boostVideoSdpBitrate(sdp: string, maxKbps = 8000): string {
     }
     if (inVideo && line.startsWith('b=AS:')) {
       out.push(`b=AS:${maxKbps}`);
+      out.push(`b=TIAS:${maxKbps * 1000}`);
       addedBandwidth = true;
       continue;
     }
     if (inVideo && line.startsWith('c=') && !addedBandwidth) {
       out.push(line);
       out.push(`b=AS:${maxKbps}`);
+      out.push(`b=TIAS:${maxKbps * 1000}`);
       addedBandwidth = true;
       continue;
     }
@@ -179,7 +181,31 @@ export function startLiveVideoSender(
         }
       });
 
-      // Let Safari & Chrome negotiate their highest-quality codec naturally (VP8/VP9/H264 High)
+      // Prefer hardware-accelerated H.264 across iPhone, Android, Windows & Mac so CPU doesn't throttle resolution
+      try {
+        const caps =
+          typeof RTCRtpSender !== 'undefined' ? RTCRtpSender.getCapabilities?.('video') : null;
+        if (caps?.codecs?.length) {
+          const rankCodec = (mime: string): number => {
+            const m = mime.toLowerCase();
+            if (m === 'video/h264') return 0;
+            if (m === 'video/vp9') return 1;
+            if (m === 'video/vp8') return 2;
+            if (m === 'video/rtx') return 3;
+            return 4;
+          };
+          const sorted = [...caps.codecs].sort(
+            (a, b) => rankCodec(a.mimeType) - rankCodec(b.mimeType)
+          );
+          pc.getTransceivers().forEach((tr) => {
+            if (tr.sender && videoSenders.includes(tr.sender) && typeof tr.setCodecPreferences === 'function') {
+              tr.setCodecPreferences(sorted);
+            }
+          });
+        }
+      } catch {
+        // Fallback to browser default codec negotiation if setCodecPreferences is unsupported
+      }
 
       const boostVideoQuality = async () => {
         for (const sender of videoSenders) {
@@ -195,7 +221,17 @@ export function startLiveVideoSender(
           } catch {
             // ignore
           }
-          // 2. Apply degradationPreference separately so Safari never aborts maxBitrate!
+          // 2. Apply minBitrate separately (Chrome/Android/Edge use it to start sharp immediately; Safari ignores/rejects)
+          try {
+            const paramsMin = sender.getParameters();
+            if (paramsMin.encodings?.[0]) {
+              (paramsMin.encodings[0] as RTCRtpEncodingParameters & { minBitrate?: number }).minBitrate = 1_500_000;
+              await sender.setParameters(paramsMin);
+            }
+          } catch {
+            // ignore
+          }
+          // 3. Apply degradationPreference separately so Safari never aborts maxBitrate!
           try {
             const params2 = sender.getParameters();
             params2.degradationPreference = 'maintain-resolution';

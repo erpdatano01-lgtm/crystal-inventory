@@ -570,12 +570,27 @@ export default function PackingPage() {
       const savedSource = localStorage.getItem(LS_CAMERA_SOURCE_MODE) as CameraSourceMode | null;
       if (!mobileDetected && savedSource && ['iphone_wired', 'mac_local', 'wifi_remote'].includes(savedSource)) {
         setCameraSourceMode(savedSource);
-        if (savedSource === 'wifi_remote') {
-          setTimeout(() => {
-            startLiveReceiverMode(DEFAULT_PACKING_ROOM);
-          }, 150);
-        }
       }
+
+      // Resolve per-shop WebRTC room ID so multiple shops never collide on PACKING-LIVE
+      fetch('/api/shops/me', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const sid = data?.shop?.id || data?.shopId;
+          const clean =
+            typeof sid === 'string' && sid.trim()
+              ? `PACK-${sid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12).toUpperCase()}`
+              : DEFAULT_PACKING_ROOM;
+          setRemoteRoomId(clean);
+          if (!mobileDetected && savedSource === 'wifi_remote') {
+            startLiveReceiverMode(clean);
+          }
+        })
+        .catch(() => {
+          if (!mobileDetected && savedSource === 'wifi_remote') {
+            startLiveReceiverMode(DEFAULT_PACKING_ROOM);
+          }
+        });
     }
 
     async function loadData() {
@@ -2190,7 +2205,7 @@ ${trackStr}
       }
 
       if (mode === 'wifi_remote') {
-        startLiveReceiverMode(DEFAULT_PACKING_ROOM);
+        startLiveReceiverMode(remoteRoomId);
         return;
       }
 
@@ -2236,6 +2251,7 @@ ${trackStr}
     },
     [
       recordingState,
+      remoteRoomId,
       showToast,
       startCamera,
       startLiveReceiverMode,
@@ -2477,7 +2493,7 @@ ${trackStr}
               onClick={() => {
                 stopCamera();
                 router.push(
-                  `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
+                  `/packing/camera?room=${encodeURIComponent(remoteRoomId)}&autostart=1`
                 );
               }}
               className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs flex items-center justify-center gap-2 shrink-0 transition"
@@ -2977,7 +2993,7 @@ ${trackStr}
                             onClick={() => {
                               stopCamera();
                               router.push(
-                                `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
+                                `/packing/camera?room=${encodeURIComponent(remoteRoomId)}&autostart=1`
                               );
                             }}
                             className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"

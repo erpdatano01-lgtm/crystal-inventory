@@ -54,10 +54,33 @@ function formatLensShortLabel(label: string, idx: number): string {
 
 function RemoteCameraContent() {
   const searchParams = useSearchParams();
-  const roomId =
-    (searchParams.get('room') || DEFAULT_PACKING_ROOM).trim().toUpperCase() ||
-    DEFAULT_PACKING_ROOM;
+  const explicitRoom = searchParams.get('room')?.trim().toUpperCase() || '';
+  const [resolvedRoomId, setResolvedRoomId] = useState<string>(
+    explicitRoom || DEFAULT_PACKING_ROOM
+  );
+  const roomId = resolvedRoomId;
   const shouldAutostart = searchParams.get('autostart') === '1';
+
+  useEffect(() => {
+    if (explicitRoom) {
+      setResolvedRoomId(explicitRoom);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/shops/me', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const sid = data?.shop?.id || data?.shopId;
+        if (!cancelled && typeof sid === 'string' && sid.trim()) {
+          const clean = sid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12).toUpperCase();
+          if (clean) setResolvedRoomId(`PACK-${clean}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [explicitRoom]);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -82,6 +105,7 @@ function RemoteCameraContent() {
   const [maxSensorFps, setMaxSensorFps] = useState<number | null>(null);
   const [videoRes, setVideoRes] = useState<string>('');
   const [webrtcStats, setWebrtcStats] = useState<WebRtcQualityStats | null>(null);
+  const [fpsPriority, setFpsPriority] = useState<'sharp' | 'smooth'>('sharp');
 
   // Lens & Hardware Zoom State
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -357,7 +381,8 @@ function RemoteCameraContent() {
       orient: 'landscape' | 'portrait' = orientationMode,
       rot: RotationDeg = rotationDeg,
       mir: boolean = mirrorX,
-      deviceId: string = selectedDeviceId
+      deviceId: string = selectedDeviceId,
+      priority: 'sharp' | 'smooth' = fpsPriority
     ) => {
       cleanup();
       setStatus('connecting');
@@ -380,10 +405,20 @@ function RemoteCameraContent() {
             ? { deviceId: { exact: deviceId } }
             : { facingMode: { ideal: facing } };
 
-        const attempts: MediaTrackConstraints[] = [
-          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 60 } },
-          { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 30 } },
-        ];
+        // Resolution-first order prevents Android camera HAL from dropping to 480p to chase 60fps
+        const attempts: MediaTrackConstraints[] =
+          priority === 'smooth'
+            ? [
+                { ...baseTarget, width: { min: 1280, ideal: idealW }, height: { min: 720, ideal: idealH }, frameRate: { ideal: 60 } },
+                { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 60 } },
+                { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 30 } },
+                { ...baseTarget, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+              ]
+            : [
+                { ...baseTarget, width: { min: 1280, ideal: idealW }, height: { min: 720, ideal: idealH }, frameRate: { ideal: 30, max: 60 } },
+                { ...baseTarget, width: { ideal: idealW }, height: { ideal: idealH }, frameRate: { ideal: 30 } },
+                { ...baseTarget, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+              ];
 
         let stream: MediaStream | null = null;
         let lastGetErr: unknown = null;
@@ -402,6 +437,53 @@ function RemoteCameraContent() {
           throw lastGetErr instanceof Error ? lastGetErr : new Error('ไม่สามารถเปิดกล้องได้');
         }
 
+        // On Android auto-mode, if the OS picked a low-res auxiliary/macro rear lens (<1280px), try the main rear lens
+        const initialTrack = stream.getVideoTracks()[0];
+        const initialWidth = initialTrack?.getSettings?.().width || 0;
+        if (
+          deviceId === 'auto' &&
+          facing === 'environment' &&
+          initialWidth > 0 &&
+          initialWidth < 1280 &&
+          navigator.mediaDevices.enumerateDevices
+        ) {
+          try {
+            const allDevs = await navigator.mediaDevices.enumerateDevices();
+            const rearCandidates = allDevs.filter(
+              (d) =>
+                d.kind === 'videoinput' &&
+                d.deviceId !== initialTrack.getSettings?.().deviceId &&
+                !/front|facetime|user|ultra/i.test(d.label || '')
+            );
+            for (const cand of rearCandidates.slice(0, 3)) {
+              try {
+                const probe = await navigator.mediaDevices.getUserMedia({
+                  video: {
+                    deviceId: { exact: cand.deviceId },
+                    width: { min: 1280, ideal: idealW },
+                    height: { min: 720, ideal: idealH },
+                    frameRate: { ideal: priority === 'smooth' ? 60 : 30 },
+                  },
+                  audio: useMic,
+                });
+                const probeW = probe.getVideoTracks()[0]?.getSettings?.().width || 0;
+                if (probeW >= 1280) {
+                  stream.getTracks().forEach((t) => t.stop());
+                  stream = probe;
+                  setSelectedDeviceId(cand.deviceId);
+                  break;
+                } else {
+                  probe.getTracks().forEach((t) => t.stop());
+                }
+              } catch {
+                // try next lens
+              }
+            }
+          } catch {
+            // ignore lens probing error
+          }
+        }
+
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -418,9 +500,9 @@ function RemoteCameraContent() {
             const capMaxFps = typeof caps.frameRate?.max === 'number' ? Math.round(caps.frameRate.max) : null;
             setMaxSensorFps(capMaxFps);
 
-            // If sensor supports >30fps but opened at 30fps, force applyConstraints to 60fps
+            // If user explicitly chose Smooth 60fps and sensor supports it, force applyConstraints to 60fps
             const curFps = vTrack.getSettings?.().frameRate;
-            if (capMaxFps && capMaxFps >= 50 && (!curFps || curFps < 50)) {
+            if (priority === 'smooth' && capMaxFps && capMaxFps >= 50 && (!curFps || curFps < 50)) {
               try {
                 await vTrack.applyConstraints({ frameRate: { min: 50, ideal: 60 } });
               } catch {
@@ -487,6 +569,7 @@ function RemoteCameraContent() {
       buildOutgoingStream,
       cleanup,
       facingMode,
+      fpsPriority,
       micEnabled,
       mirrorX,
       orientationMode,
@@ -679,6 +762,15 @@ function RemoteCameraContent() {
             <div className="bg-zinc-950/75 backdrop-blur-sm border border-white/10 rounded-lg px-2.5 py-1 text-[11px] font-mono text-zinc-200 tabular-nums flex items-center gap-2">
               <span className="text-emerald-400 font-semibold">{liveFps} FPS</span>
               {videoRes && <span className="text-zinc-400">{videoRes}</span>}
+              {webrtcStats?.limitation && webrtcStats.limitation !== 'none' && (
+                <span className="text-amber-300 font-sans font-medium">
+                  {webrtcStats.limitation === 'bandwidth'
+                    ? 'Wi-Fi ช้า'
+                    : webrtcStats.limitation === 'cpu'
+                    ? 'เครื่องช้า'
+                    : webrtcStats.limitation}
+                </span>
+              )}
             </div>
 
             {tiltAngleDeg !== null ? (
@@ -904,6 +996,33 @@ function RemoteCameraContent() {
             >
               <Compass className="w-3.5 h-3.5" />
               <span>{autoRotateEnabled ? 'Auto' : 'ล็อกมุม'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextPrio = fpsPriority === 'sharp' ? 'smooth' : 'sharp';
+                setFpsPriority(nextPrio);
+                if (status !== 'idle') {
+                  void startStreaming(
+                    facingMode,
+                    micEnabled,
+                    orientationMode,
+                    rotationDeg,
+                    mirrorX,
+                    selectedDeviceId,
+                    nextPrio
+                  );
+                }
+              }}
+              className={`py-2 px-2 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
+                fpsPriority === 'sharp'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-sky-600 text-white'
+              }`}
+              title="เน้นคมชัด 1080p (แนะนำทุกเครื่อง) หรือ ลื่น 60fps"
+            >
+              <span>{fpsPriority === 'sharp' ? 'ชัด 1080p' : 'ลื่น 60fps'}</span>
             </button>
 
             <button
