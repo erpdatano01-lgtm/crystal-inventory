@@ -56,6 +56,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Monitor,
   Package,
   Play,
   QrCode,
@@ -64,6 +65,7 @@ import {
   RotateCw,
   ScanLine,
   Search,
+  Settings2,
   Share2,
   ShieldCheck,
   Sliders,
@@ -74,6 +76,7 @@ import {
   Video,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
 
@@ -85,11 +88,19 @@ interface PackagingDeductItem {
 const LS_PACKING_RECORDS = 'crystal_packing_records_v1';
 const LS_ORDERS = 'crystal_orders_v2';
 const LS_CAMERA_DEVICE_ID = 'crystal_packing_camera_id';
+const LS_CAMERA_SOURCE_MODE = 'crystal_packing_camera_source_v1';
+const LS_RECORD_BITRATE = 'crystal_packing_bitrate_v1';
 
-// 650 kbps keeps barcodes & crystals crisp at 720p while keeping 1-min clips ~4.8 MB
-// (~2,000 clips fit inside Cloudflare R2's 10 GB free tier!)
-const PACKING_VIDEO_BITRATE = 650_000;
+// 1.8 Mbps keeps crystals & barcodes sharp in saved clips; 650 kbps saves R2 quota (~4.8 MB/min)
+const BITRATE_SHARP = 1_800_000;
+const BITRATE_SAVER = 650_000;
 const PACKING_AUDIO_BITRATE = 64_000;
+
+type CameraSourceMode = 'iphone_wired' | 'mac_local' | 'wifi_remote';
+
+function isIphoneCameraDevice(label: string): boolean {
+  return /iphone|continuity|desk view|ipad/i.test(label || '');
+}
 
 type PackingStep = 'STEP_1_SCAN_ORDER' | 'STEP_2_SCAN_ITEMS' | 'STEP_3_SEAL_BOX';
 
@@ -175,6 +186,10 @@ export default function PackingPage() {
   const [senderMsg, setSenderMsg] = useState<string>('');
   const [isRemoteCameraActive, setIsRemoteCameraActive] = useState(false);
   const [receiverStats, setReceiverStats] = useState<WebRtcQualityStats | null>(null);
+  const [isMobileDevice, setIsMobileDevice] = useState(false);
+  const [cameraSourceMode, setCameraSourceMode] = useState<CameraSourceMode>('mac_local');
+  const [recordBitrate, setRecordBitrate] = useState<number>(BITRATE_SHARP);
+  const [showCameraSettings, setShowCameraSettings] = useState(false);
 
   // Recorder & Upload State
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'recorded'>('idle');
@@ -541,6 +556,26 @@ export default function PackingPage() {
 
       const savedDev = localStorage.getItem(LS_CAMERA_DEVICE_ID);
       if (savedDev) setSelectedDeviceId(savedDev);
+
+      const savedBitrate = Number(localStorage.getItem(LS_RECORD_BITRATE));
+      if (savedBitrate === BITRATE_SHARP || savedBitrate === BITRATE_SAVER) {
+        setRecordBitrate(savedBitrate);
+      }
+
+      const mobileDetected =
+        window.matchMedia('(max-width: 767px)').matches ||
+        /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      setIsMobileDevice(mobileDetected);
+
+      const savedSource = localStorage.getItem(LS_CAMERA_SOURCE_MODE) as CameraSourceMode | null;
+      if (!mobileDetected && savedSource && ['iphone_wired', 'mac_local', 'wifi_remote'].includes(savedSource)) {
+        setCameraSourceMode(savedSource);
+        if (savedSource === 'wifi_remote') {
+          setTimeout(() => {
+            startLiveReceiverMode(DEFAULT_PACKING_ROOM);
+          }, 150);
+        }
+      }
     }
 
     async function loadData() {
@@ -595,7 +630,17 @@ export default function PackingPage() {
 
     loadData();
 
+    const handleDeviceChange = () => {
+      refreshVideoDevices();
+    };
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    }
+
     return () => {
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.removeEventListener) {
+        navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+      }
       stopCamera();
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -724,6 +769,16 @@ export default function PackingPage() {
           }
 
           mediaStreamRef.current = stream;
+          const vTrack = stream.getVideoTracks()[0];
+          if (vTrack && typeof vTrack.applyConstraints === 'function') {
+            try {
+              await vTrack.applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+              });
+            } catch {
+              // ignore if browser/camera doesn't support continuous focus constraint
+            }
+          }
           if (videoPreviewRef.current) {
             videoPreviewRef.current.srcObject = stream;
             await videoPreviewRef.current.play().catch(() => {});
@@ -1078,7 +1133,7 @@ export default function PackingPage() {
 
         const options: MediaRecorderOptions = {
           ...(mimeType ? { mimeType } : {}),
-          videoBitsPerSecond: PACKING_VIDEO_BITRATE,
+          videoBitsPerSecond: recordBitrate,
           ...(isMicEnabled ? { audioBitsPerSecond: PACKING_AUDIO_BITRATE } : {}),
         };
         const recordStream = isMicEnabled
@@ -1118,7 +1173,7 @@ export default function PackingPage() {
         setCameraError(`ไม่สามารถเริ่มบันทึกวิดีโอได้: ${err?.message || ''}`);
       }
     },
-    [autoIndexAndSaveRecording, isMicEnabled, recordedVideoUrl, startCamera]
+    [autoIndexAndSaveRecording, isMicEnabled, recordBitrate, recordedVideoUrl, startCamera]
   );
 
   const stopRecording = useCallback(() => {
@@ -2119,6 +2174,99 @@ ${trackStr}
     startCamera(cameraFacing, deviceId);
   };
 
+  const detectedIphoneDevice = useMemo(() => {
+    return videoDevices.find((d) => isIphoneCameraDevice(d.label)) || null;
+  }, [videoDevices]);
+
+  const switchCameraSourceMode = useCallback(
+    async (mode: CameraSourceMode) => {
+      if (recordingState === 'recording') {
+        showToast('กรุณาหยุดบันทึกคลิปก่อนสลับแหล่งกล้อง');
+        return;
+      }
+      setCameraSourceMode(mode);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(LS_CAMERA_SOURCE_MODE, mode);
+      }
+
+      if (mode === 'wifi_remote') {
+        startLiveReceiverMode(DEFAULT_PACKING_ROOM);
+        return;
+      }
+
+      stopRemoteCameraSession();
+
+      if (mode === 'iphone_wired') {
+        let devices = videoDevices;
+        if (devices.length === 0 && navigator.mediaDevices?.enumerateDevices) {
+          try {
+            const all = await navigator.mediaDevices.enumerateDevices();
+            devices = all.filter((d) => d.kind === 'videoinput');
+            setVideoDevices(devices);
+          } catch {
+            // ignore
+          }
+        }
+        const iphoneCam = devices.find((d) => isIphoneCameraDevice(d.label));
+        if (iphoneCam) {
+          setSelectedDeviceId(iphoneCam.deviceId);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(LS_CAMERA_DEVICE_ID, iphoneCam.deviceId);
+          }
+          await startCamera('environment', iphoneCam.deviceId);
+          showToast(`เชื่อมต่อ ${iphoneCam.label || 'กล้อง iPhone'} แล้ว (1080p)`);
+        } else {
+          setSelectedDeviceId('auto');
+          await startCamera('environment', 'auto');
+          showToast(
+            'ยังไม่พบชื่อกล้อง iPhone — หากใช้สาย/Continuity Camera ให้กดอนุญาตกล้องก่อนแล้วเลือกจากรายการตั้งค่า'
+          );
+        }
+        return;
+      }
+
+      // mac_local
+      const nonIphone = videoDevices.find((d) => !isIphoneCameraDevice(d.label));
+      const targetId = nonIphone?.deviceId || 'auto';
+      setSelectedDeviceId(targetId);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(LS_CAMERA_DEVICE_ID, targetId);
+      }
+      await startCamera('user', targetId);
+    },
+    [
+      recordingState,
+      showToast,
+      startCamera,
+      startLiveReceiverMode,
+      stopRemoteCameraSession,
+      videoDevices,
+    ]
+  );
+
+  const handleChangeBitrate = (nextBitrate: number) => {
+    setRecordBitrate(nextBitrate);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(LS_RECORD_BITRATE, String(nextBitrate));
+    }
+    showToast(
+      nextBitrate === BITRATE_SHARP
+        ? 'ตั้งค่าอัดคลิป: คมชัด 1.8 Mbps'
+        : 'ตั้งค่าอัดคลิป: ประหยัดพื้นที่ 650 kbps'
+    );
+  };
+
+  // Prevent accidental tab close while uploading video to Cloudflare R2
+  useEffect(() => {
+    if (!isUploading) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isUploading]);
+
   // Progress Computation (Quantity-Aware)
   const totalPiecesCount = useMemo(() => {
     if (!selectedOrder) return selectedSku ? 1 : 0;
@@ -2305,6 +2453,41 @@ ${trackStr}
           </div>
         </header>
 
+        {/* Device-Aware Mobile Banner: 1-Tap Switch to Dedicated Mobile Camera Sender */}
+        {isMobileDevice && (
+          <section
+            aria-label="โหมดใช้งานบนมือถือ"
+            className="rounded-2xl border border-zinc-900 bg-zinc-900 text-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                <Smartphone className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-white">
+                  เปิดจากมือถือ: เลือกส่งภาพขึ้น Mac หรือแพ็กบนเครื่องนี้
+                </h2>
+                <p className="text-xs text-zinc-300 mt-0.5 leading-relaxed">
+                  หากใช้มือถือเป็นกล้องส่องกล่อง กดปุ่มขวาเพื่อส่งภาพ 1080p เข้าหน้าจอ Mac ทันที หรือเลื่อนลงเพื่อแพ็กจบในเครื่องนี้
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                router.push(
+                  `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
+                );
+              }}
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs flex items-center justify-center gap-2 shrink-0 transition"
+            >
+              <Video className="w-4 h-4" />
+              <span>ส่งภาพสดขึ้น Mac</span>
+            </button>
+          </section>
+        )}
+
         {/* 3-Step Workflow Rail */}
         <section
           aria-label="ขั้นตอนการแพ็คของ"
@@ -2433,69 +2616,67 @@ ${trackStr}
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
-                {videoDevices.length > 0 && (
-                  <select
-                    value={selectedDeviceId}
-                    onChange={(e) => handleSelectDevice(e.target.value)}
-                    aria-label="เลือกกล้อง"
-                    className="max-w-[155px] px-2.5 py-1.5 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 bg-zinc-50 focus:outline-none focus:border-zinc-900"
+                {!isMobileDevice ? (
+                  <div
+                    role="group"
+                    aria-label="เลือกแหล่งกล้อง"
+                    className="inline-flex items-center p-0.5 rounded-xl border border-zinc-200 bg-zinc-100"
                   >
-                    <option value="auto">กล้องอัตโนมัติ</option>
-                    {videoDevices.map((d, i) => (
-                      <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `กล้องตัวที่ ${i + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    <button
+                      type="button"
+                      onClick={() => switchCameraSourceMode('iphone_wired')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                        cameraSourceMode === 'iphone_wired' && !isRemoteCameraActive
+                          ? 'bg-white text-zinc-900 shadow-sm'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="ใช้กล้อง iPhone ผ่านสาย USB หรือ Continuity Camera (ชัดสุด 1080p)"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>iPhone (สาย)</span>
+                      {detectedIphoneDevice && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-emerald-500"
+                          title={`พบ ${detectedIphoneDevice.label}`}
+                        />
+                      )}
+                    </button>
 
-                {/* 1-Tap Live Video Receiver on Mac (Zero QR) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (receiverStatus !== 'idle' || isRemoteCameraActive) {
-                      stopRemoteCameraSession();
-                      startCamera();
-                    } else {
-                      startLiveReceiverMode(DEFAULT_PACKING_ROOM);
-                    }
-                  }}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
-                    isRemoteCameraActive
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                      : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  }`}
-                  title="กดบน Mac เพื่อรอรับภาพสดจากกล้องมือถือโดยตรง"
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>
-                    {isRemoteCameraActive
-                      ? 'รับภาพสดอยู่ (หยุด)'
-                      : receiverStatus === 'waiting' || receiverStatus === 'connecting'
-                      ? 'รอสัญญาณมือถือ...'
-                      : 'รอรับภาพสด (Mac)'}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => switchCameraSourceMode('mac_local')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                        cameraSourceMode === 'mac_local' && !isRemoteCameraActive
+                          ? 'bg-white text-zinc-900 shadow-sm'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="ใช้กล้องในเครื่อง Mac หรือเว็บแคมหลัก"
+                    >
+                      <Monitor className="w-3.5 h-3.5" />
+                      <span>กล้อง Mac</span>
+                    </button>
 
-                {/* 1-Tap Live Broadcast from Mobile -> Opens dedicated Full HD Camera page (like /measure) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopCamera();
-                    router.push(
-                      `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
-                    );
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl border border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 transition"
-                  title="กดบนมือถือเพื่อเด้งไปหน้ากล้อง Full HD และส่งวิดีโอสดเข้า Mac ทันที"
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  <span>ส่งวีดีโอสดขึ้น Mac</span>
-                </button>
-
-                {!isRemoteCameraActive && (
+                    <button
+                      type="button"
+                      onClick={() => switchCameraSourceMode('wifi_remote')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                        cameraSourceMode === 'wifi_remote' || isRemoteCameraActive
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                      title="รอรับภาพสดจากมือถือผ่าน Wi-Fi อัตโนมัติ"
+                    >
+                      <Wifi className="w-3.5 h-3.5" />
+                      <span>
+                        {isRemoteCameraActive
+                          ? 'Wi-Fi เชื่อมแล้ว'
+                          : receiverStatus === 'waiting' || receiverStatus === 'connecting'
+                          ? 'รอสัญญาณ...'
+                          : 'Wi-Fi มือถือ'}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     onClick={toggleCameraFacing}
@@ -2503,88 +2684,9 @@ ${trackStr}
                     title="สลับกล้องหน้า/หลัง"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {cameraFacing === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}
-                    </span>
+                    <span>{cameraFacing === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
                   </button>
                 )}
-
-                {/* Orientation: Landscape 16:9 / Portrait 9:16 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextAspect = aspectRatio === '16-9' ? '9-16' : '16-9';
-                    setAspectRatio(nextAspect);
-                    if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
-                      startCamera(cameraFacing, selectedDeviceId, isMicEnabled, nextAspect);
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
-                  title="สลับแนวนอน (16:9) หรือแนวตั้ง (9:16)"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>{aspectRatio === '16-9' ? 'แนวนอน' : 'แนวตั้ง'}</span>
-                </button>
-
-                {/* Rotate Video 90° Step */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setVideoRotation((prev) => (((prev + 90) % 360) as VideoRotationDeg))
-                  }
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
-                    videoRotation !== 0
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
-                  }`}
-                  title="หมุนภาพทีละ 90°"
-                >
-                  <RotateCw className="w-3.5 h-3.5" />
-                  <span className="tabular-nums">
-                    {videoRotation === 0 ? 'หมุน' : `${videoRotation}°`}
-                  </span>
-                </button>
-
-                {/* Mirror / Flip Left-Right */}
-                <button
-                  type="button"
-                  onClick={() => setMirrorX((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
-                    mirrorX
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
-                  }`}
-                  title="สลับซ้าย-ขวา (กลับด้านภาพ)"
-                >
-                  <FlipHorizontal className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">สลับข้าง</span>
-                </button>
-
-                {/* Mic Toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextMic = !isMicEnabled;
-                    setIsMicEnabled(nextMic);
-                    if (mediaStreamRef.current) {
-                      mediaStreamRef.current.getAudioTracks().forEach((t) => {
-                        t.enabled = nextMic;
-                      });
-                    }
-                    if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
-                      startCamera(cameraFacing, selectedDeviceId, nextMic);
-                    }
-                  }}
-                  aria-label={isMicEnabled ? 'ปิดไมโครโฟน' : 'เปิดไมโครโฟน'}
-                  className={`p-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${
-                    isMicEnabled
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400'
-                  }`}
-                  title={isMicEnabled ? 'กำลังอัดเสียงไมค์' : 'ปิดไมค์ (อัดเฉพาะภาพ)'}
-                >
-                  {isMicEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                </button>
 
                 {/* Fullscreen Toggle */}
                 <button
@@ -2596,8 +2698,156 @@ ${trackStr}
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>เต็มจอ</span>
                 </button>
+
+                {/* Collapsible Camera Settings Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setShowCameraSettings((v) => !v)}
+                  aria-expanded={showCameraSettings}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
+                    showCameraSettings
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                  }`}
+                  title="ตั้งค่ากล้อง ความคมชัดคลิป การหมุนภาพ และไมโครโฟน"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">ตั้งค่า</span>
+                </button>
               </div>
             </div>
+
+            {/* Collapsible Camera & Recording Settings Drawer */}
+            {showCameraSettings && (
+              <div className="p-3 rounded-xl border border-zinc-200 bg-zinc-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {videoDevices.length > 0 && !isRemoteCameraActive && (
+                    <select
+                      value={selectedDeviceId}
+                      onChange={(e) => handleSelectDevice(e.target.value)}
+                      aria-label="เลือกอุปกรณ์กล้อง"
+                      className="max-w-[200px] px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-800 bg-white focus:outline-none focus:border-zinc-900"
+                    >
+                      <option value="auto">กล้องอัตโนมัติ</option>
+                      {videoDevices.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `กล้องตัวที่ ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {!isRemoteCameraActive && isMobileDevice === false && (
+                    <button
+                      type="button"
+                      onClick={toggleCameraFacing}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{cameraFacing === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAspect = aspectRatio === '16-9' ? '9-16' : '16-9';
+                      setAspectRatio(nextAspect);
+                      if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
+                        startCamera(cameraFacing, selectedDeviceId, isMicEnabled, nextAspect);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:border-zinc-400 flex items-center gap-1.5 transition"
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>{aspectRatio === '16-9' ? 'แนวนอน 16:9' : 'แนวตั้ง 9:16'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVideoRotation((prev) => (((prev + 90) % 360) as VideoRotationDeg))
+                    }
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
+                      videoRotation !== 0
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                    }`}
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">
+                      {videoRotation === 0 ? 'หมุน 90°' : `หมุน ${videoRotation}°`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMirrorX((v) => !v)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
+                      mirrorX
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                    }`}
+                  >
+                    <FlipHorizontal className="w-3.5 h-3.5" />
+                    <span>สลับซ้าย-ขวา</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMic = !isMicEnabled;
+                      setIsMicEnabled(nextMic);
+                      if (mediaStreamRef.current) {
+                        mediaStreamRef.current.getAudioTracks().forEach((t) => {
+                          t.enabled = nextMic;
+                        });
+                      }
+                      if (!isRemoteCameraActive && isCameraActive && recordingState !== 'recording') {
+                        startCamera(cameraFacing, selectedDeviceId, nextMic);
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition ${
+                      isMicEnabled
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                    }`}
+                  >
+                    {isMicEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                    <span>{isMicEnabled ? 'ไมค์เปิด' : 'ไมค์ปิด'}</span>
+                  </button>
+                </div>
+
+                {/* Recording Bitrate Selector */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-zinc-500">ความชัดคลิปอัด:</span>
+                  <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleChangeBitrate(BITRATE_SHARP)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                        recordBitrate === BITRATE_SHARP
+                          ? 'bg-zinc-900 text-white'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      คมชัด 1.8 Mbps
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChangeBitrate(BITRATE_SAVER)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition ${
+                        recordBitrate === BITRATE_SAVER
+                          ? 'bg-zinc-900 text-white'
+                          : 'text-zinc-600 hover:text-zinc-900'
+                      }`}
+                    >
+                      ประหยัด 650 kbps
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Live AR Viewfinder Container (Seamless Embedded <-> Split Fullscreen Theater) */}
             <div
@@ -2706,16 +2956,13 @@ ${trackStr}
                       {receiverStatus === 'waiting' || receiverStatus === 'connecting' ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            stopRemoteCameraSession();
-                            startCamera();
-                          }}
+                          onClick={() => switchCameraSourceMode('mac_local')}
                           className="px-4 py-2 rounded-xl bg-zinc-800 text-zinc-100 border border-zinc-700 font-semibold text-xs hover:bg-zinc-700 transition flex items-center gap-1.5"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           <span>สลับกลับกล้องเครื่องนี้</span>
                         </button>
-                      ) : (
+                      ) : isMobileDevice ? (
                         <>
                           <button
                             type="button"
@@ -2723,15 +2970,49 @@ ${trackStr}
                             className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
                           >
                             <Camera className="w-3.5 h-3.5" />
-                            <span>{cameraError ? 'ลองเปิดกล้องใหม่' : 'เปิดกล้องสตูดิโอ'}</span>
+                            <span>{cameraError ? 'ลองเปิดกล้องใหม่' : 'เปิดกล้องมือถือเครื่องนี้'}</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => startLiveReceiverMode(DEFAULT_PACKING_ROOM)}
+                            onClick={() => {
+                              stopCamera();
+                              router.push(
+                                `/packing/camera?room=${encodeURIComponent(DEFAULT_PACKING_ROOM)}&autostart=1`
+                              );
+                            }}
                             className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
                           >
-                            <Radio className="w-3.5 h-3.5" />
-                            <span>รอรับภาพสด (บน Mac)</span>
+                            <Smartphone className="w-3.5 h-3.5" />
+                            <span>ส่งภาพสดขึ้น Mac</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              switchCameraSourceMode(
+                                detectedIphoneDevice ? 'iphone_wired' : 'mac_local'
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-white text-zinc-900 font-semibold text-xs hover:bg-zinc-100 transition flex items-center gap-1.5"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>
+                              {cameraError
+                                ? 'ลองเปิดกล้องใหม่'
+                                : detectedIphoneDevice
+                                ? 'เปิดกล้อง iPhone (สาย)'
+                                : 'เปิดกล้องสตูดิโอ'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => switchCameraSourceMode('wifi_remote')}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
+                          >
+                            <Wifi className="w-3.5 h-3.5" />
+                            <span>รับภาพไร้สาย (Wi-Fi)</span>
                           </button>
                         </>
                       )}
